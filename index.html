@@ -3857,7 +3857,7 @@ if ("serviceWorker" in navigator) {
           return;
         }
         var pg = g.one;
-        html += '<div class="pago-item"><span class="pago-name">' + esc(pg.name) + '</span><span class="pago-amt num">' + fmtMoney(pg.amount) + '</span><button class="pago-paid" data-pid="' + pg.id + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + pg.id + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
+        html += '<div class="pago-item' + (isGracePay(pg) ? ' pago-item-grace' : '') + '"><span class="pago-name">' + esc(pg.name) + (isGracePay(pg) ? '<span class="pago-grace-tag">Grace</span>' : '') + (isGracePay(pg) && pg.productLabel ? ('<div class="pago-distrib-products">' + esc(pg.productLabel) + '</div>') : '') + '</span><span class="pago-amt num">' + fmtMoney(pg.amount) + '</span><button class="pago-paid" data-pid="' + pg.id + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + pg.id + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
       });
       html += '</div>';
     }
@@ -9546,7 +9546,7 @@ if ("serviceWorker" in navigator) {
   // Reporte de lo que está pendiente de cobro y viene de ventas de Grace: por cliente, con sus productos
   // (sueltos o kits) y el monto. Solo lee los pagos pendientes que ya están cargados.
   function buildGracePendText(){
-    var pend = state.payments.filter(function(pg){ return pg.status !== 'paid' && pg.origin === 'venta' && isGracePay(pg); });
+    var pend = state.payments.filter(function(pg){ return pg.status !== 'paid' && pg.origin !== 'abono' && pg.origin !== 'retencion' && pg.origin !== 'envio' && isGracePay(pg); });
     var lines = [];
     lines.push('💰 *Pagos pendientes de Grace* – ' + fmtDateDMY(new Date().toISOString()));
     lines.push('');
