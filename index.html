@@ -2935,7 +2935,17 @@ if ("serviceWorker" in navigator) {
     allMovements().forEach(function(m){ if(m.client && m.client.trim()) seen[canon(m.client)] = true; });
     var dl = document.getElementById('clientNamesList');
     if(!dl) return;
-    dl.innerHTML = Object.keys(seen).sort().map(function(n){ return '<option value="' + esc(n) + '">'; }).join('');
+    // Un nombre con la cifra en letras ("Setecientos") también se encuentra escribiendo en números ("700").
+    dl.innerHTML = Object.keys(seen).sort().map(function(n){
+      var dg = clientDigitAlias(n);
+      return '<option value="' + esc(n) + '"' + (dg ? (' label="' + esc(n + ' (' + dg + ')') + '"') : '') + '>';
+    }).join('');
+  }
+  var CLIENT_NUM_WORDS = {cien:100, ciento:100, doscientos:200, trescientos:300, cuatrocientos:400, quinientos:500, seiscientos:600, setecientos:700, ochocientos:800, novecientos:900, mil:1000};
+  function clientDigitAlias(name){
+    var out = [];
+    clientNorm(name).split(' ').forEach(function(w){ if(CLIENT_NUM_WORDS[w]) out.push(CLIENT_NUM_WORDS[w]); });
+    return out.join(' ');
   }
 
   function activePagoNameValue(){
