@@ -6542,7 +6542,7 @@ if ("serviceWorker" in navigator) {
       if(m.revenue != null) real = true;
     });
     if(!(tot > 0)) return '';
-    return ' <span class="cliente-total" title="' + (real ? 'Monto de la factura' : 'Estimado con el precio de lista actual') + '">· ' + (real ? '' : '~') + fmtMoney(tot) + '</span>';
+    return ' <span class="cliente-total" title="' + (real ? 'Monto de la factura' : 'Estimado con el precio de lista actual') + '">· ' + (real ? '' : '~') + fmtMoney(tot) + '</span>' + discTagHtml(items.map(function(m){ return m.discountPct; }));
   }
 
   function renderImportaciones(){
