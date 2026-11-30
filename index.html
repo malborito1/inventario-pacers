@@ -736,6 +736,8 @@ if ("serviceWorker" in navigator) {
     border-radius:10px; padding:10px 14px; box-shadow:var(--shadow);
   }
   .pago-name{flex:1; font-weight:600; font-size:14px;}
+  .pago-item-grace{border-left:4px solid var(--grace-color);}
+  .pago-grace-tag{font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.02em; color:var(--grace-color); background:var(--grace-tint); border-radius:6px; padding:2px 6px; margin-left:8px; vertical-align:middle;}
   .pago-amt{font-weight:600; color:var(--pagos-color);}
   .pago-del{
     border:none; background:var(--surface-2); color:var(--text-muted); width:26px; height:26px; border-radius:8px;
@@ -2335,11 +2337,13 @@ if ("serviceWorker" in navigator) {
     </div>
     <label class="supermaxi-sales-toggle"><input type="checkbox" id="reportIncludeSupermaxi" checked> 🏬 Incluir ventas de Supermaxi</label>
     <pre class="report-summary-box" id="reportSummaryBox">Cargando…</pre>
+    <pre class="report-summary-box" id="gracePendBox" hidden></pre>
     <div class="modal-actions" style="justify-content:flex-start; flex-wrap:wrap;">
       <button class="confirm-btn" id="copySummaryBtn" type="button">📋 Copiar resumen</button>
       <button class="btn-history" id="copyInventoryCsvBtn" type="button">📋 Inventario (CSV)</button>
       <button class="btn-history" id="copyMovementsCsvBtn" type="button">📋 Movimientos del periodo (CSV)</button>
       <button class="btn-history" id="copyGraceSummaryBtn" type="button">📋 Inventario de Grace (WhatsApp)</button>
+      <button class="btn-history" id="gracePendBtn" type="button">📋 Pagos pendientes de Grace</button>
       <button class="btn-history" id="openExpStockBtn" type="button">📅 Vencimientos del stock</button>
     </div>
     <div class="modal-actions">
@@ -3222,11 +3226,13 @@ if ("serviceWorker" in navigator) {
   // cuenta como una sola fila agrupada por Cliente+Vencimiento (igual que en
   // renderPagos). Si el contador no agrupara igual, "31 pendientes" no
   // coincidiría con las filas que realmente se ven en pantalla (14).
+  // Un pago pendiente nace de Grace si lo marca el campo source (nuevos) o si su etiqueta dice "(Grace)" (kits anteriores).
+  function isGracePay(pg){ return !!pg && (pg.source === 'grace' || /\(Grace\)/.test(pg.productLabel || '')); }
   function pendingPaymentsGroupedCount(){
     var allPending = state.payments.filter(function(pg){ return pg.status !== 'paid'; });
     var simple = allPending.filter(function(pg){ return !pg.dueDate && !pg.isDistribuidor && pg.origin !== 'venta'; });
     var simpleSales = {};
-    allPending.forEach(function(pg){ if(!pg.dueDate && !pg.isDistribuidor && pg.origin === 'venta'){ simpleSales[(pg.name||'') + '|' + (pg.createdAt||'').slice(0,10)] = 1; } });
+    allPending.forEach(function(pg){ if(!pg.dueDate && !pg.isDistribuidor && pg.origin === 'venta'){ simpleSales[(pg.name||'') + '|' + (pg.createdAt||'').slice(0,10) + '|' + (isGracePay(pg) ? 'g' : '')] = 1; } });
     var simpleSalesCount = Object.keys(simpleSales).length;
     var distrib = allPending.filter(function(pg){ return !!pg.dueDate || !!pg.isDistribuidor; });
     var seen = {};
@@ -3664,7 +3670,7 @@ if ("serviceWorker" in navigator) {
               showStatus('Venta de Grace registrada: ' + moved + ' u. de ' + g.label + (gDisc > 0 ? (' con ' + gDisc + '% de descuento') : '') + '.');
               if(!gPayRef) return;
               var gdn = client + (note ? (' - ' + note) : '');
-              var gdoc = {name: gdn, amount: gAmt, createdAt: new Date().toISOString(), addedBy: state.userName, origin: 'venta', productId: gLinked.id, productLabel: g.label + ' · ' + g.group + ' (Grace)', qty: qty};
+              var gdoc = {name: gdn, amount: gAmt, createdAt: new Date().toISOString(), addedBy: state.userName, origin: 'venta', source: 'grace', client: client, note: note || '', productId: gLinked.id, productLabel: g.label + ' · ' + g.group + ' (Grace)', qty: qty};
               if(gDisc > 0) gdoc.discountPct = gDisc;
               return gPayRef.set(gdoc).then(function(){ showStatus('Venta de Grace registrada y agregada a Pagos pendientes: ' + fmtMoney(gAmt) + ' de ' + gdn + '.'); })
                 .catch(function(){ showStatus('La venta se registró, pero no se pudo agregar a Pagos pendientes. Agrégala ahí manualmente.', true); });
@@ -3836,8 +3842,8 @@ if ("serviceWorker" in navigator) {
       var sGroups = [], sIdx = {};
       pending.forEach(function(pg){
         if(pg.origin !== 'venta'){ sGroups.push({one: pg}); return; }
-        var k = (pg.name||'') + '|' + (pg.createdAt||'').slice(0,10);
-        if(!sIdx.hasOwnProperty(k)){ sIdx[k] = sGroups.length; sGroups.push({sale: true, name: pg.name, amount: 0, ids: [], labels: []}); }
+        var k = (pg.name||'') + '|' + (pg.createdAt||'').slice(0,10) + '|' + (isGracePay(pg) ? 'g' : '');
+        if(!sIdx.hasOwnProperty(k)){ sIdx[k] = sGroups.length; sGroups.push({sale: true, name: pg.name, amount: 0, ids: [], labels: [], grace: isGracePay(pg)}); }
         var g = sGroups[sIdx[k]];
         g.amount += (pg.amount||0); g.ids.push(pg.id);
         if(pg.productLabel && g.labels.indexOf(pg.productLabel) === -1) g.labels.push(pg.productLabel);
@@ -3847,7 +3853,7 @@ if ("serviceWorker" in navigator) {
       sGroups.forEach(function(g){
         if(g.sale){
           if(g.kitN) g.labels = g.labels.map(function(lb){ return (g.kitN[lb] > 1) ? (g.kitN[lb] + ' × ' + lb) : lb; });
-          html += '<div class="pago-item"><span class="pago-name">' + esc(g.name) + (g.labels.length ? ('<div class="pago-distrib-products">' + esc(g.labels.join(' · ')) + '</div>') : '') + '</span><span class="pago-amt num">' + fmtMoney(g.amount) + '</span><button class="pago-paid" data-pid="' + g.ids.join(',') + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + g.ids.join(',') + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
+          html += '<div class="pago-item' + (g.grace ? ' pago-item-grace' : '') + '"><span class="pago-name">' + esc(g.name) + (g.grace ? '<span class="pago-grace-tag">Grace</span>' : '') + (g.labels.length ? ('<div class="pago-distrib-products">' + esc(g.labels.join(' · ')) + '</div>') : '') + '</span><span class="pago-amt num">' + fmtMoney(g.amount) + '</span><button class="pago-paid" data-pid="' + g.ids.join(',') + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + g.ids.join(',') + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
           return;
         }
         var pg = g.one;
@@ -9493,6 +9499,7 @@ if ("serviceWorker" in navigator) {
   }
 
   document.getElementById('openReportBtn').addEventListener('click', function(){
+    var gpb = document.getElementById('gracePendBox'); if(gpb) gpb.hidden = true;
     document.getElementById('reportModalScrim').classList.add('open');
     document.getElementById('reportSummaryBox').textContent = 'Cargando…';
     syncReportCustomRangeUI();
@@ -9534,6 +9541,46 @@ if ("serviceWorker" in navigator) {
   });
   document.getElementById('copyGraceSummaryBtn').addEventListener('click', function(){
     copyToClipboard(buildGraceSummaryText(), 'Resumen de Grace copiado. Pégalo en WhatsApp.');
+  });
+
+  // Reporte de lo que está pendiente de cobro y viene de ventas de Grace: por cliente, con sus productos
+  // (sueltos o kits) y el monto. Solo lee los pagos pendientes que ya están cargados.
+  function buildGracePendText(){
+    var pend = state.payments.filter(function(pg){ return pg.status !== 'paid' && pg.origin === 'venta' && isGracePay(pg); });
+    var lines = [];
+    lines.push('💰 *Pagos pendientes de Grace* – ' + fmtDateDMY(new Date().toISOString()));
+    lines.push('');
+    if(!pend.length){ lines.push('No hay pagos pendientes de ventas de Grace.'); return lines.join('\n'); }
+    var by = {}, order = [];
+    pend.slice().sort(function(a, b){ return String(a.createdAt || '').localeCompare(String(b.createdAt || '')); }).forEach(function(pg){
+      var cl = pg.client != null ? String(pg.client) : String(pg.name || '').split(' - ')[0];
+      var ck = clientNorm(cl) || '(sin nombre)';
+      if(!by[ck]){ by[ck] = {name: cl.trim() || 'Sin nombre', total: 0, kits: {}, kitOrder: [], loose: {}, looseOrder: []}; order.push(ck); }
+      var c = by[ck]; c.total += (pg.amount || 0);
+      var lab = String(pg.productLabel || 'Producto').replace(/\s*\(Grace\)\s*$/, '');
+      if(pg.kit){
+        if(!c.kits[lab]){ c.kits[lab] = {n: 0, amt: 0}; c.kitOrder.push(lab); }
+        c.kits[lab].n++; c.kits[lab].amt += (pg.amount || 0);
+      } else {
+        if(!c.loose[lab]){ c.loose[lab] = {u: 0, amt: 0}; c.looseOrder.push(lab); }
+        c.loose[lab].u += (pg.qty || 0); c.loose[lab].amt += (pg.amount || 0);
+      }
+    });
+    var grand = 0;
+    order.sort(function(a, b){ return by[b].total - by[a].total; }).forEach(function(ck){
+      var c = by[ck]; grand += c.total;
+      lines.push('*' + c.name + '* – ' + fmtMoney(c.total));
+      c.kitOrder.forEach(function(lab){ lines.push('• Kit: ' + lab + ' ×' + c.kits[lab].n + ' – ' + fmtMoney(c.kits[lab].amt)); });
+      c.looseOrder.forEach(function(lab){ lines.push('• Suelto: ' + lab + ' ' + fmtInt(c.loose[lab].u) + ' u. – ' + fmtMoney(c.loose[lab].amt)); });
+      lines.push('');
+    });
+    lines.push('Total pendiente de Grace: ' + fmtMoney(grand));
+    return lines.join('\n');
+  }
+  document.getElementById('gracePendBtn').addEventListener('click', function(){
+    var txt = buildGracePendText(), box = document.getElementById('gracePendBox');
+    box.textContent = txt; box.hidden = false;
+    copyToClipboard(txt, 'Pagos pendientes de Grace copiados. Pégalos en WhatsApp.');
   });
 
   // ---------------- Importar historico (facturas por anio) ----------------
@@ -12160,6 +12207,7 @@ if ("serviceWorker" in navigator) {
         var firstE = ent[order[0]];
         var pdoc = {name: dn, amount: kd.price, createdAt: new Date().toISOString(), addedBy: state.userName, origin: 'venta', kit: kd.key,
           productId: firstE.item ? (firstE.item.linkedProductId || null) : firstE.id, productLabel: kd.label + (k.src === 'grace' ? ' (Grace)' : ''), qty: kd.max};
+        if(k.src === 'grace'){ pdoc.source = 'grace'; pdoc.client = client; pdoc.note = note; }
         return payRef.set(pdoc).then(function(){ showStatus('Kit vendido y agregado a Pagos pendientes: ' + fmtMoney(kd.price) + ' de ' + dn + '.'); })
           .catch(function(){ showStatus('El kit se registró, pero no se pudo agregar a Pagos pendientes. Agrégalo ahí manualmente.', true); });
       }).catch(function(){
