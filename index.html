@@ -3238,6 +3238,14 @@ if ("serviceWorker" in navigator) {
   // renderPagos). Si el contador no agrupara igual, "31 pendientes" no
   // coincidiría con las filas que realmente se ven en pantalla (14).
   // Un pago pendiente nace de Grace si lo marca el campo source (nuevos) o si su etiqueta dice "(Grace)" (kits anteriores).
+  // Solo el descuento sobre PVP dado a clientes. El margen de descuento de los distribuidores
+  // (cuentas con fecha de vencimiento / base sin IVA) no se muestra.
+  function pvpDiscOfPay(pg){
+    if(!pg || !(parseFloat(pg.discountPct) > 0)) return null;
+    if(pg.dueDate || pg.baseSinIva != null) return null;
+    return pg.discountPct;
+  }
+
   // Etiqueta con el % de descuento sobre PVP que se dio al cliente (si lo hay), junto al nombre.
   function discTagHtml(list){
     var seen = [], sinDesc = 0;
@@ -3870,7 +3878,7 @@ if ("serviceWorker" in navigator) {
         var k = (pg.name||'') + '|' + (pg.createdAt||'').slice(0,10) + '|' + (isGracePay(pg) ? 'g' : '');
         if(!sIdx.hasOwnProperty(k)){ sIdx[k] = sGroups.length; sGroups.push({sale: true, name: pg.name, amount: 0, ids: [], labels: [], grace: isGracePay(pg)}); }
         var g = sGroups[sIdx[k]];
-        g.amount += (pg.amount||0); g.ids.push(pg.id); (g.discs = g.discs || []).push(pg.discountPct);
+        g.amount += (pg.amount||0); g.ids.push(pg.id); (g.discs = g.discs || []).push(pvpDiscOfPay(pg));
         if(pg.productLabel && g.labels.indexOf(pg.productLabel) === -1) g.labels.push(pg.productLabel);
         // Cada kit vendido es un pago aparte: se cuentan para mostrar "2 × Kit High Carb".
         if(pg.kit && pg.productLabel){ g.kitN = g.kitN || {}; g.kitN[pg.productLabel] = (g.kitN[pg.productLabel] || 0) + 1; }
@@ -3882,7 +3890,7 @@ if ("serviceWorker" in navigator) {
           return;
         }
         var pg = g.one;
-        html += '<div class="pago-item' + (isGracePay(pg) ? ' pago-item-grace' : '') + '"><span class="pago-name">' + esc(pg.name) + (isGracePay(pg) ? '<span class="pago-grace-tag">Grace</span>' : '') + discTagHtml([pg.discountPct]) + (isGracePay(pg) && pg.productLabel ? ('<div class="pago-distrib-products">' + esc(pg.productLabel) + '</div>') : '') + '</span><span class="pago-amt num">' + fmtMoney(pg.amount) + '</span><button class="pago-paid" data-pid="' + pg.id + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + pg.id + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
+        html += '<div class="pago-item' + (isGracePay(pg) ? ' pago-item-grace' : '') + '"><span class="pago-name">' + esc(pg.name) + (isGracePay(pg) ? '<span class="pago-grace-tag">Grace</span>' : '') + discTagHtml([pvpDiscOfPay(pg)]) + (isGracePay(pg) && pg.productLabel ? ('<div class="pago-distrib-products">' + esc(pg.productLabel) + '</div>') : '') + '</span><span class="pago-amt num">' + fmtMoney(pg.amount) + '</span><button class="pago-paid" data-pid="' + pg.id + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + pg.id + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
       });
       html += '</div>';
     }
@@ -6542,7 +6550,7 @@ if ("serviceWorker" in navigator) {
       if(m.revenue != null) real = true;
     });
     if(!(tot > 0)) return '';
-    return ' <span class="cliente-total" title="' + (real ? 'Monto de la factura' : 'Estimado con el precio de lista actual') + '">· ' + (real ? '' : '~') + fmtMoney(tot) + '</span>' + discTagHtml(items.map(function(m){ return m.discountPct; }));
+    return ' <span class="cliente-total" title="' + (real ? 'Monto de la factura' : 'Estimado con el precio de lista actual') + '">· ' + (real ? '' : '~') + fmtMoney(tot) + '</span>' + discTagHtml(items.map(function(m){ return m.discountBase === 'pvp' ? m.discountPct : null; }));
   }
 
   function renderImportaciones(){
