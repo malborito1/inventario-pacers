@@ -2876,8 +2876,8 @@ if ("serviceWorker" in navigator) {
       document.querySelectorAll('[id^=cortesiaInput-],[id^=gcortesiaInput-]').forEach(function(c){
         if(c.checked){ c.checked = false; c.dispatchEvent(new Event('change', {bubbles: true})); }
       });
-      document.querySelectorAll('[id^=discPvp-],[id^=payPend-]').forEach(function(c){ c.checked = false; });
-      document.querySelectorAll('[id^=discHint-]').forEach(function(h){ h.textContent = ''; });
+      document.querySelectorAll('[id^=discPvp-],[id^=payPend-],[id^=gpayPend-]').forEach(function(c){ c.checked = false; });
+      document.querySelectorAll('[id^=discHint-],[id^=gdiscHint-]').forEach(function(h){ h.textContent = ''; });
     });
   }
   function renderClientChip(){
@@ -3485,6 +3485,16 @@ if ("serviceWorker" in navigator) {
           + '<div class="mini-field"><label>Notas (opcional)</label><input type="text" id="gnoteInput-' + g.id + '" value="' + esc(activeNoteValue()) + '" placeholder="Ej. evento, pedido especial…" maxlength="120"></div>'
           + '</div>';
         html += '<label class="grace-cortesia"><input type="checkbox" id="gcortesiaInput-' + g.id + '"' + (activeCortesia() ? ' checked' : '') + '><span><b>Cortesía</b> (regalo): descuenta stock pero no suma venta</span></label>';
+        if(linked && (parseFloat(linked.pvpPerUnit) || 0) > 0){
+          var gDiscPre = (state.lastDiscountMode === 'pvp') ? activeDiscountValue() : '';
+          html += '<div class="sale-opts" id="gsaleOpts-' + g.id + '"' + (activeCortesia() ? ' hidden' : '') + '>'
+            + '<div class="mini-field-row">'
+            + '<div class="mini-field"><label>Cobro</label>'
+            + '<label class="disc-pvp pay-pend" title="La venta queda en Pagos, en Total pendiente, hasta que la marques como cobrada"><input type="checkbox" id="gpayPend-' + g.id + '"' + (activePayPend() ? ' checked' : '') + '> A Pagos pendientes</label></div>'
+            + '<div class="mini-field"><label>Descuento % sobre PVP (opcional)</label><input type="number" id="gdiscountInput-' + g.id + '" min="0" max="100" step="1" placeholder="0" value="' + (gDiscPre === '' ? '' : gDiscPre) + '">'
+            + '<label class="disc-pvp"><b id="gdiscHint-' + g.id + '">' + esc(gDiscHint(linked, parseFloat(gDiscPre) || 0)) + '</b></label></div>'
+            + '</div></div>';
+        }
       }
       html += '<button class="confirm-btn" data-gaction="confirm-move" data-gid="' + g.id + '" data-mode="' + openMode + '">' + (isVenta?'Registrar venta':'Registrar ingreso a Grace') + '</button>';
       html += '<button class="cancel-btn" data-gaction="cancel-move" data-gid="' + g.id + '">Cancelar</button>';
@@ -3566,7 +3576,7 @@ if ("serviceWorker" in navigator) {
     if(state.openGraceRow && state.openGraceRow.mode === 'venta'){
       var ogId = state.openGraceRow.id;
       wireClientChangeClear(document.getElementById('gclientInput-' + ogId), activeClientValue(),
-        ['gnoteInput-' + ogId]);
+        ['gnoteInput-' + ogId, 'gdiscountInput-' + ogId]);
     }
   }
 
@@ -3626,8 +3636,46 @@ if ("serviceWorker" in navigator) {
       var note = noteInput ? noteInput.value.trim() : '';
       var cortesiaInput = document.getElementById('gcortesiaInput-' + gid);
       var cortesia = !!(mode === 'venta' && cortesiaInput && cortesiaInput.checked);
+      // Opciones de cobro (solo ventas normales de ítems vinculados a un producto con precio):
+      // descuento sobre PVP al cliente y envío del monto a Pagos pendientes, igual que en el inventario general.
+      var gLinked = g.linkedProductId ? findProduct(g.linkedProductId) : null;
+      var gDiscEl = document.getElementById('gdiscountInput-' + gid);
+      var gDisc = (mode === 'venta' && !cortesia && gDiscEl) ? Math.min(100, Math.max(0, parseFloat(gDiscEl.value) || 0)) : 0;
+      var gPpEl = document.getElementById('gpayPend-' + gid);
+      var gPayPend = (mode === 'venta' && !cortesia && !!gPpEl && gPpEl.checked);
+      if(gPayPend && !client){ showStatus('Para mandarla a Pagos pendientes escribe el nombre del cliente.', true); return; }
+      if(mode === 'venta' && !cortesia && (gDisc > 0 || gPayPend) && !gLinked){ showStatus('Este ítem no tiene precio para calcular el cobro.', true); return; }
       ensureUser(function(){
-        applyGraceMovement(g, mode, qty, client, note, cortesia);
+        if(mode === 'venta' && !cortesia && (gDisc > 0 || gPayPend) && gLinked){
+          var gExtra = null, gPayRef = null, gAmt = 0;
+          if(gDisc > 0){
+            var gUnit = pvpDiscUnit(gLinked, gDisc);
+            gExtra = {revenue: cents2(gUnit * qty), discountPct: gDisc, discountBase: 'pvp', unitPrice: gUnit};
+          }
+          if(gPayPend && state.db){
+            gAmt = gExtra ? gExtra.revenue : cents2((parseFloat(gLinked.pvpPerUnit) || 0) * qty);
+            gExtra = gExtra || {};
+            gPayRef = state.db.collection('pendingPayments').doc();
+            gExtra.paymentId = gPayRef.id;
+          }
+          var gDone = applyGraceMovement(g, 'venta', qty, client, note, false, gExtra, true);
+          if(gDone){
+            gDone.then(function(moved){
+              showStatus('Venta de Grace registrada: ' + moved + ' u. de ' + g.label + (gDisc > 0 ? (' con ' + gDisc + '% de descuento') : '') + '.');
+              if(!gPayRef) return;
+              var gdn = client + (note ? (' - ' + note) : '');
+              var gdoc = {name: gdn, amount: gAmt, createdAt: new Date().toISOString(), addedBy: state.userName, origin: 'venta', productId: gLinked.id, productLabel: g.label + ' · ' + g.group + ' (Grace)', qty: qty};
+              if(gDisc > 0) gdoc.discountPct = gDisc;
+              return gPayRef.set(gdoc).then(function(){ showStatus('Venta de Grace registrada y agregada a Pagos pendientes: ' + fmtMoney(gAmt) + ' de ' + gdn + '.'); })
+                .catch(function(){ showStatus('La venta se registró, pero no se pudo agregar a Pagos pendientes. Agrégala ahí manualmente.', true); });
+            }).catch(function(){ showStatus('No se pudo registrar la venta de Grace.', true); });
+          }
+          if(gDisc > 0) noteDiscountUsed(gDisc, 'pvp');
+          notePayPendUsed(gPayPend);
+        } else {
+          applyGraceMovement(g, mode, qty, client, note, cortesia);
+          if(mode === 'venta') notePayPendUsed(false);
+        }
         if(mode === 'venta' && client) noteClientUsed(client);
         if(mode === 'venta' && note) noteNoteUsed(note);
         if(mode === 'venta') noteCortesiaUsed(cortesia);
@@ -4685,7 +4733,10 @@ if ("serviceWorker" in navigator) {
           deltaGrace: reverseGraceDelta
         });
       }).then(function(){
-        showStatus('Movimiento de Grace revertido.');
+        m.reversed = true;
+        return (m.type === 'venta' && m.paymentId) ? unwindInvoiceLine(m) : null;
+      }).then(function(msg){
+        showStatus(msg || 'Movimiento de Grace revertido.');
       }).catch(function(){
         showStatus('No se pudo deshacer el movimiento de Grace.', true);
       });
@@ -8378,8 +8429,21 @@ if ("serviceWorker" in navigator) {
     var btn = form.querySelector('[data-action="confirm-move"]'); if(btn) btn.textContent = t.checked ? 'Registrar cortesía' : 'Registrar venta';
     var ci = document.getElementById('clientInput-' + pid); if(ci) ci.placeholder = t.checked ? 'Quién recibe la cortesía' : 'Nombre del comprador';
   });
+  document.addEventListener('change', function(ev){
+    var t = ev.target; if(!t || !t.id || t.id.indexOf('gcortesiaInput-') !== 0) return;
+    var gid = t.id.slice('gcortesiaInput-'.length), opts = document.getElementById('gsaleOpts-' + gid);
+    if(opts) opts.hidden = !!t.checked;
+  });
+  function gDiscHint(product, pct){ return (pct > 0 && pct <= 100) ? ('Precio al cliente: ' + pvpDiscHint(product, true, pct)) : ''; }
   function discHintRefresh(t){
     if(!t || !t.id) return;
+    var gm = /^gdiscountInput-(.+)$/.exec(t.id);
+    if(gm){
+      var gi = findGraceItem(gm[1]), gp = gi && gi.linkedProductId ? findProduct(gi.linkedProductId) : null, gh = document.getElementById('gdiscHint-' + gm[1]);
+      var gpct = parseFloat(t.value) || 0;
+      if(gh && gp) gh.textContent = gDiscHint(gp, gpct);
+      return;
+    }
     var m = /^(discountInput|discPvp)-(.+)$/.exec(t.id);
     if(!m) return;
     var id = m[2], di = document.getElementById('discountInput-' + id), cb = document.getElementById('discPvp-' + id), h = document.getElementById('discHint-' + id);
