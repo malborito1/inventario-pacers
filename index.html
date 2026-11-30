@@ -737,6 +737,7 @@ if ("serviceWorker" in navigator) {
   }
   .pago-name{flex:1; font-weight:600; font-size:14px;}
   .pago-item-grace{border-left:4px solid var(--grace-color);}
+  .pago-disc-tag{font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.02em; color:var(--warning); background:var(--warning-tint); border-radius:6px; padding:2px 6px; margin-left:8px; vertical-align:middle; white-space:nowrap;}
   .pago-grace-tag{font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.02em; color:var(--grace-color); background:var(--grace-tint); border-radius:6px; padding:2px 6px; margin-left:8px; vertical-align:middle;}
   .pago-amt{font-weight:600; color:var(--pagos-color);}
   .pago-del{
@@ -3237,6 +3238,20 @@ if ("serviceWorker" in navigator) {
   // renderPagos). Si el contador no agrupara igual, "31 pendientes" no
   // coincidiría con las filas que realmente se ven en pantalla (14).
   // Un pago pendiente nace de Grace si lo marca el campo source (nuevos) o si su etiqueta dice "(Grace)" (kits anteriores).
+  // Etiqueta con el % de descuento sobre PVP que se dio al cliente (si lo hay), junto al nombre.
+  function discTagHtml(list){
+    var seen = [], sinDesc = 0;
+    list.forEach(function(pct){
+      var n = parseFloat(pct);
+      if(n > 0){ n = Math.round(n * 100) / 100; if(seen.indexOf(n) === -1) seen.push(n); }
+      else sinDesc++;
+    });
+    if(!seen.length) return '';
+    seen.sort(function(a, b){ return a - b; });
+    var txt = seen.map(function(n){ return String(n).replace('.', ','); }).join(' / ') + '% desc.' + (sinDesc ? ' parcial' : '');
+    return '<span class="pago-disc-tag" title="' + (sinDesc ? 'Solo algunas líneas de esta venta llevan descuento' : 'Descuento dado al cliente sobre el precio de lista') + '">' + txt + '</span>';
+  }
+
   function isGracePay(pg){ return !!pg && (pg.source === 'grace' || /\(Grace\)/.test(pg.productLabel || '')); }
   function pendingPaymentsGroupedCount(){
     var allPending = state.payments.filter(function(pg){ return pg.status !== 'paid'; });
@@ -3855,7 +3870,7 @@ if ("serviceWorker" in navigator) {
         var k = (pg.name||'') + '|' + (pg.createdAt||'').slice(0,10) + '|' + (isGracePay(pg) ? 'g' : '');
         if(!sIdx.hasOwnProperty(k)){ sIdx[k] = sGroups.length; sGroups.push({sale: true, name: pg.name, amount: 0, ids: [], labels: [], grace: isGracePay(pg)}); }
         var g = sGroups[sIdx[k]];
-        g.amount += (pg.amount||0); g.ids.push(pg.id);
+        g.amount += (pg.amount||0); g.ids.push(pg.id); (g.discs = g.discs || []).push(pg.discountPct);
         if(pg.productLabel && g.labels.indexOf(pg.productLabel) === -1) g.labels.push(pg.productLabel);
         // Cada kit vendido es un pago aparte: se cuentan para mostrar "2 × Kit High Carb".
         if(pg.kit && pg.productLabel){ g.kitN = g.kitN || {}; g.kitN[pg.productLabel] = (g.kitN[pg.productLabel] || 0) + 1; }
@@ -3863,11 +3878,11 @@ if ("serviceWorker" in navigator) {
       sGroups.forEach(function(g){
         if(g.sale){
           if(g.kitN) g.labels = g.labels.map(function(lb){ return (g.kitN[lb] > 1) ? (g.kitN[lb] + ' × ' + lb) : lb; });
-          html += '<div class="pago-item' + (g.grace ? ' pago-item-grace' : '') + '"><span class="pago-name">' + esc(g.name) + (g.grace ? '<span class="pago-grace-tag">Grace</span>' : '') + (g.labels.length ? ('<div class="pago-distrib-products">' + esc(g.labels.join(' · ')) + '</div>') : '') + '</span><span class="pago-amt num">' + fmtMoney(g.amount) + '</span><button class="pago-paid" data-pid="' + g.ids.join(',') + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + g.ids.join(',') + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
+          html += '<div class="pago-item' + (g.grace ? ' pago-item-grace' : '') + '"><span class="pago-name">' + esc(g.name) + (g.grace ? '<span class="pago-grace-tag">Grace</span>' : '') + discTagHtml(g.discs || []) + (g.labels.length ? ('<div class="pago-distrib-products">' + esc(g.labels.join(' · ')) + '</div>') : '') + '</span><span class="pago-amt num">' + fmtMoney(g.amount) + '</span><button class="pago-paid" data-pid="' + g.ids.join(',') + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + g.ids.join(',') + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
           return;
         }
         var pg = g.one;
-        html += '<div class="pago-item' + (isGracePay(pg) ? ' pago-item-grace' : '') + '"><span class="pago-name">' + esc(pg.name) + (isGracePay(pg) ? '<span class="pago-grace-tag">Grace</span>' : '') + (isGracePay(pg) && pg.productLabel ? ('<div class="pago-distrib-products">' + esc(pg.productLabel) + '</div>') : '') + '</span><span class="pago-amt num">' + fmtMoney(pg.amount) + '</span><button class="pago-paid" data-pid="' + pg.id + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + pg.id + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
+        html += '<div class="pago-item' + (isGracePay(pg) ? ' pago-item-grace' : '') + '"><span class="pago-name">' + esc(pg.name) + (isGracePay(pg) ? '<span class="pago-grace-tag">Grace</span>' : '') + discTagHtml([pg.discountPct]) + (isGracePay(pg) && pg.productLabel ? ('<div class="pago-distrib-products">' + esc(pg.productLabel) + '</div>') : '') + '</span><span class="pago-amt num">' + fmtMoney(pg.amount) + '</span><button class="pago-paid" data-pid="' + pg.id + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button><button class="pago-del" data-pid="' + pg.id + '" aria-label="Eliminar" title="Eliminar">✕</button></div>';
       });
       html += '</div>';
     }
