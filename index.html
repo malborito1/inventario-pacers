@@ -8636,7 +8636,9 @@ if ("serviceWorker" in navigator) {
     });
     sumBase = cents2(sumBase);
     var total = (sin || pvpMode) ? sumBase : cents2(sumBase + cents2(sumBase * IVA_RATE));
-    return {rows:rows, base:sumBase, total:total, ok:ok};
+    var envio = (parseFloat(o.envio) > 0) ? cents2(parseFloat(o.envio)) : 0;
+    total = cents2(total + envio);
+    return {rows:rows, base:sumBase, total:total, ok:ok, envio:envio};
   }
   function oiRender(){
     var o = state.orderImport; if(!o) return;
@@ -8664,6 +8666,7 @@ if ("serviceWorker" in navigator) {
       if(!r.p){ h += '<tr><td>' + esc(r.it.nombre) + '</td><td>' + r.q + '</td><td colspan="3"><span class="oi-st bad">no está en el inventario</span></td></tr>'; return; }
       h += '<tr><td>' + esc(r.p.presentation + ' · ' + r.p.flavor) + '</td><td>' + r.q + '</td><td>' + fmtMoney(r.unit) + '</td><td><span class="oi-st' + (r.bad ? ' bad' : '') + '">' + fmtInt(r.stock) + '</span></td><td>' + fmtMoney(r.base) + '</td></tr>';
     });
+    if(L.envio > 0) h += '<tr><td>Envío (IVA incluido)</td><td></td><td></td><td></td><td>' + fmtMoney(L.envio) + '</td></tr>';
     h += '</tbody></table>';
     h += '<div class="oi-tot"><span>Total a registrar <span style="font-weight:400;color:var(--text-muted)">' + (o.siniva ? '(sin IVA: este cliente no paga IVA)' : (o.pvp ? '(precio con IVA)' : '(con IVA)')) + '</span></span><b>' + fmtMoney(L.total) + '</b></div>';
     if(!L.ok) h += '<p class="oi-err">Hay productos sin stock suficiente o que no están en el inventario. Corrige el stock o registra ese pedido a mano.</p>';
@@ -8739,6 +8742,13 @@ if ("serviceWorker" in navigator) {
           });
         });
       });
+      if(L.envio > 0 && (due || pend) && state.db){
+        chain = chain.then(function(){
+          var edoc = {name: displayName, amount: L.envio, createdAt: new Date().toISOString(), addedBy: state.userName, productLabel: 'Envío', orderRef: o.orderId};
+          if(due){ edoc.origin = 'envio'; edoc.isDistribuidor = true; edoc.dueDate = due; } else { edoc.origin = 'venta'; }
+          return state.db.collection('pendingPayments').add(edoc);
+        });
+      }
       chain.then(function(){
         noteClientUsed(client); if(note) noteNoteUsed(note);
         oiClose();
@@ -8760,7 +8770,8 @@ if ("serviceWorker" in navigator) {
     var o = {
       orderId: String(raw.id || ''), numero: raw.numero, client: raw.cliente || '', siniva: !!raw.siniva,
       note: '',
-      due: oiAddDays(30), disc: String(raw.margen != null ? raw.margen : ''), pvp: false, pend: false, items: raw.items, dup: '', dupOk: false
+      due: oiAddDays(30), disc: String(raw.margen != null ? raw.margen : ''), pvp: false, pend: false, items: raw.items, dup: '', dupOk: false,
+      envio: (raw.envio > 0 && raw.envio < 10000000) ? Math.round(raw.envio) / 100 : 0
     };
     state.orderImport = o;
     var show = function(){ document.getElementById('orderImportScrim').classList.add('open'); oiRender(); };
