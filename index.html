@@ -802,6 +802,7 @@ if ("serviceWorker" in navigator) {
   .pago-seg-total{color:var(--link);}
   .pago-seg-ret{color:var(--warning);}
   .pago-seg-abono{color:var(--fair-color);}
+  .pago-seg-nc{color:var(--sky);}
   .pago-seg-saldo{color:var(--success);}
   .pago-abono-tag{font-size:10px; font-weight:700; text-transform:uppercase; color:var(--success); background:var(--success-tint); border-radius:6px; padding:1px 6px; margin-left:6px;}
   .pago-due-days{display:block; font-size:11px; font-weight:700; color:var(--critical); margin-top:1px;}
@@ -2715,7 +2716,7 @@ if ("serviceWorker" in navigator) {
     lastDiscountPct: null,
     lastDiscountPctAt: null, // ms timestamp; auto-expira igual que el cliente y la fecha
     openAbonoRow: null,  // key de la fila de Pagos con el mini-form de abono abierto
-    abonoFormKind: 'abono', // 'abono' | 'retencion': que se esta registrando en el mini-form abierto
+    abonoFormKind: 'abono', // 'abono' | 'retencion' | 'nc': que se esta registrando en el mini-form abierto
     openShippingRow: null, // key ("nombre|vencimiento") de la fila de Pagos con el mini-form de envío abierto
     stockFilter: null,   // null | 'lowstock'
     collapsedGroups: {}, // gkey ("CAT::presentacion") -> bool, persisted in localStorage
@@ -3742,26 +3743,28 @@ if ("serviceWorker" in navigator) {
     var out = '';
     groups.forEach(function(g){
       var rows = g.rows, pg = rows[0];
-      var credit = 0, abonos = [], ret = 0, ship = 0, labels = [];
+      var credit = 0, abonos = [], ret = 0, nc = 0, ship = 0, labels = [];
       rows.forEach(function(r){
         var amt = r.amount||0;
         if(r.origin === 'abono'){ abonos.push({amount: -amt, date: r.abonoDate || (r.createdAt||'').slice(0,10)}); }
         else if(r.origin === 'retencion'){ ret += -amt; }
+        else if(r.origin === 'notacredito'){ nc += -amt; }
         else { credit += amt; if(r.origin === 'envio'){ ship += amt; } else if(r.productLabel && labels.indexOf(r.productLabel) === -1){ labels.push(r.productLabel); } }
       });
       var ids = rows.map(function(r){ return r.id; }).join(',');
       // Un solo registro (pago suelto, abono huerfano): se muestra como antes.
       if(rows.length === 1){
-        out += '<div class="pago-item pago-item-paid"><span class="pago-name">' + esc(pg.name) + (pg.origin === 'abono' ? ' <span class="pago-abono-tag">abono parcial</span>' : (pg.origin === 'retencion' ? ' <span class="pago-abono-tag">retención</span>' : '')) + '</span><span class="pago-amt num">' + fmtMoney((pg.origin === 'abono' || pg.origin === 'retencion') ? -(pg.amount||0) : pg.amount) + '</span><span class="pago-paid-date">Cobrado ' + fmtDateDMY(pg.paidAt) + '</span><button class="pago-reopen" data-pid="' + ids + '" title="Volver a pendiente">↺</button></div>';
+        out += '<div class="pago-item pago-item-paid"><span class="pago-name">' + esc(pg.name) + (pg.origin === 'abono' ? ' <span class="pago-abono-tag">abono parcial</span>' : (pg.origin === 'retencion' ? ' <span class="pago-abono-tag">retención</span>' : (pg.origin === 'notacredito' ? ' <span class="pago-abono-tag">N/C</span>' : ''))) + '</span><span class="pago-amt num">' + fmtMoney((pg.origin === 'abono' || pg.origin === 'retencion' || pg.origin === 'notacredito') ? -(pg.amount||0) : pg.amount) + '</span><span class="pago-paid-date">Cobrado ' + fmtDateDMY(pg.paidAt) + '</span><button class="pago-reopen" data-pid="' + ids + '" title="Volver a pendiente">↺</button></div>';
         return;
       }
       var abTotal = 0; abonos.forEach(function(x){ abTotal += x.amount; });
-      var finalPay = credit - abTotal - ret;
+      var finalPay = credit - abTotal - ret - nc;
       var detail = '';
-      if(abonos.length || ret > 0){
+      if(abonos.length || ret > 0 || nc > 0){
         detail = '<div class="pago-distrib-products">Total ' + fmtMoney(credit)
           + (abonos.length ? (' · Abonos ' + fmtMoney(abTotal)) : '')
           + (ret > 0 ? (' · Retención ' + fmtMoney(ret)) : '')
+          + (nc > 0 ? (' · N/C ' + fmtMoney(nc)) : '')
           + ' · Pago final ' + fmtMoney(finalPay) + '</div>';
       } else if(ship > 0){
         detail = '<div class="pago-distrib-products">Productos: ' + fmtMoney(credit - ship) + ' + Envío: ' + fmtMoney(ship) + '</div>';
@@ -3830,7 +3833,7 @@ if ("serviceWorker" in navigator) {
         var key = (pg.name||'') + '|' + (pg.dueDate||'');
         if(!distribGroupIndex.hasOwnProperty(key)){
           distribGroupIndex[key] = distribGroups.length;
-          distribGroups.push({name: pg.name, dueDate: pg.dueDate, amount: 0, products: 0, shipping: 0, abonos: 0, abonoList: [], retencion: 0, retDate: '', ids: [], labels: [], key: key});
+          distribGroups.push({name: pg.name, dueDate: pg.dueDate, amount: 0, products: 0, shipping: 0, abonos: 0, abonoList: [], retencion: 0, retDate: '', nc: 0, ncList: [], ids: [], labels: [], key: key});
         }
         var grp = distribGroups[distribGroupIndex[key]];
         grp.amount += (pg.amount||0);
@@ -3844,6 +3847,10 @@ if ("serviceWorker" in navigator) {
           // Retencion (renta + IVA): tambien se guarda como monto negativo en la misma cuenta.
           grp.retencion += -(pg.amount||0);
           grp.retDate = pg.abonoDate || (pg.createdAt||'').slice(0,10);
+        } else if(pg.origin === 'notacredito'){
+          // Nota de credito emitida por esa factura: tambien monto negativo en la misma cuenta.
+          grp.nc += -(pg.amount||0);
+          grp.ncList.push({amount: -(pg.amount||0), date: pg.abonoDate || (pg.createdAt||'').slice(0,10), num: pg.ncNumber || ''});
         } else if(pg.origin === 'envio'){
           grp.shipping += (pg.amount||0);
         } else {
@@ -3860,9 +3867,10 @@ if ("serviceWorker" in navigator) {
           + '<span class="pago-name">' + esc(grp.name) + '<span class="pago-distrib-tag">Distribuidor</span>'
           + (grp.labels.length ? ('<div class="pago-distrib-products">' + esc(grp.labels.join(' · ')) + '</div>') : '')
           + (grp.shipping > 0 ? ('<div class="pago-distrib-products">Productos: ' + fmtMoney(grp.products) + ' + Envío: ' + fmtMoney(grp.shipping) + '</div>') : '')
-          + ((grp.abonos > 0 || grp.retencion > 0) ? ('<div class="pago-abono-line">'
+          + ((grp.abonos > 0 || grp.retencion > 0 || grp.nc > 0) ? ('<div class="pago-abono-line">'
               + '<span class="pago-seg pago-seg-total">Total factura ' + fmtMoney(grp.products + grp.shipping) + '</span>'
               + (grp.retencion > 0 ? (' · <span class="pago-seg pago-seg-ret">Retención ' + fmtMoney(grp.retencion) + (grp.retDate ? (' el ' + fmtDateOnly(grp.retDate)) : '') + '</span>') : '')
+              + (grp.nc > 0 ? (' · <span class="pago-seg pago-seg-nc">N/C ' + (grp.ncList.length === 1 ? (fmtMoney(grp.nc) + (grp.ncList[0].num ? (' (' + esc(grp.ncList[0].num) + ')') : '') + ' el ' + fmtDateOnly(grp.ncList[0].date)) : (fmtMoney(grp.nc) + ' (' + grp.ncList.map(function(a){ return fmtMoney(a.amount) + (a.num ? (' ' + esc(a.num)) : '') + ' el ' + fmtDateOnly(a.date); }).join(', ') + ')')) + '</span>') : '')
               + (grp.abonos > 0 ? (' · <span class="pago-seg pago-seg-abono">Abonado ' + (grp.abonoList.length === 1 ? (fmtMoney(grp.abonos) + ' el ' + fmtDateOnly(grp.abonoList[0].date)) : (fmtMoney(grp.abonos) + ' (' + grp.abonoList.map(function(a){ return fmtMoney(a.amount) + ' el ' + fmtDateOnly(a.date); }).join(', ') + ')')) + '</span>') : '')
               + ' · <span class="pago-seg pago-seg-saldo">Saldo ' + fmtMoney(grp.amount) + '</span></div>') : '')
           + '</span>'
@@ -3870,17 +3878,18 @@ if ("serviceWorker" in navigator) {
           + (overdue ? '<span class="pago-due-days">' + daysOverdueText(grp.dueDate) + '</span>' : '') + '</span>'
           + '<span class="pago-amt num">' + fmtMoney(grp.amount) + '</span>'
           + (overdue ? '<span class="pago-vencido-badge">VENCIDO</span>' : '<span class="pill ok">Al día</span>')
-          + '<button class="pago-abono-toggle" data-key="' + esc(grp.key) + '" type="button" title="Registrar un abono parcial o una retención">' + (abonoOpen ? 'Cancelar' : '+ Abono / Retención') + '</button>'
+          + '<button class="pago-abono-toggle" data-key="' + esc(grp.key) + '" type="button" title="Registrar un abono parcial, una retención o una nota de crédito (N/C)">' + (abonoOpen ? 'Cancelar' : '+ Abono / Ret. / N/C') + '</button>'
           + '<button class="pago-ship-toggle" data-key="' + esc(grp.key) + '" type="button" title="Agregar valor de envío">' + (shippingOpen ? 'Cancelar envío' : '+ Envío') + '</button>'
           + '<button class="pago-paid" data-pid="' + grp.ids.join(',') + '" aria-label="Marcar como pagado" title="Marcar como pagado">✓</button>'
           + '<button class="pago-del" data-pid="' + grp.ids.join(',') + '" aria-label="Eliminar" title="Eliminar">✕</button>'
           + '</div>';
         if(abonoOpen){
-          var kind = (state.abonoFormKind === 'retencion' && !(grp.retencion > 0)) ? 'retencion' : 'abono';
+          var kind = (state.abonoFormKind === 'retencion' && !(grp.retencion > 0)) ? 'retencion' : (state.abonoFormKind === 'nc' ? 'nc' : 'abono');
           var saldoR = Math.round(grp.amount*100)/100;
           var kindToggle = '<span class="pago-kind-toggle">'
             + '<button type="button" class="pago-kind-btn' + (kind==='abono'?' active':'') + '" data-kind="abono">Abono</button>'
             + '<button type="button" class="pago-kind-btn' + (kind==='retencion'?' active':'') + '"' + (grp.retencion > 0 ? ' disabled title="Esta cuenta ya tiene una retención registrada"' : '') + ' data-kind="retencion">Retención</button>'
+            + '<button type="button" class="pago-kind-btn' + (kind==='nc'?' active':'') + '" data-kind="nc" title="Nota de crédito emitida por esta factura">N/C</button>'
             + '</span>';
           if(kind === 'retencion'){
             var invTotal = Math.round((grp.products + grp.shipping)*100)/100;
@@ -3894,6 +3903,15 @@ if ("serviceWorker" in navigator) {
               + '<input type="date" class="pago-abono-date-input" value="' + esc(today) + '" title="Fecha de la retención">'
               + '<button class="pago-abono-add pago-ret-add" data-name="' + esc(grp.name) + '" data-duedate="' + esc(grp.dueDate) + '" data-saldo="' + saldoR + '" type="button">Registrar retención</button>'
               + '<span class="pago-abono-hint pago-ret-hint">' + retentionHintText(calc, pcts) + '</span>'
+              + '</div>';
+          } else if(kind === 'nc'){
+            html += '<div class="pago-ship-form pago-abono-form pago-nc-form">'
+              + kindToggle
+              + '<input type="number" class="pago-abono-value-input" placeholder="Valor de la N/C" min="0.01" step="0.01">'
+              + '<input type="text" class="pago-nc-num-input" placeholder="N° N/C (opcional)" maxlength="30" style="max-width:150px;">'
+              + '<input type="date" class="pago-abono-date-input" value="' + esc(today) + '" title="Fecha de la nota de crédito">'
+              + '<button class="pago-abono-add" data-name="' + esc(grp.name) + '" data-duedate="' + esc(grp.dueDate) + '" data-saldo="' + saldoR + '" type="button">Registrar N/C</button>'
+              + '<span class="pago-abono-hint">Se resta del saldo actual: ' + fmtMoney(grp.amount) + '</span>'
               + '</div>';
           } else {
             html += '<div class="pago-ship-form pago-abono-form">'
@@ -4034,7 +4052,8 @@ if ("serviceWorker" in navigator) {
         var input = form ? form.querySelector('.pago-abono-value-input') : null;
         var dateInput = form ? form.querySelector('.pago-abono-date-input') : null;
         var isRet = !!(form && form.classList.contains('pago-ret-form'));
-        var label = isRet ? 'retención' : 'abono';
+        var isNc = !!(form && form.classList.contains('pago-nc-form'));
+        var label = isRet ? 'retención' : (isNc ? 'N/C' : 'abono');
         var raw = Math.round((parseFloat(input && input.value) || 0) * 100) / 100;
         var saldo = parseFloat(btn.getAttribute('data-saldo')) || 0;
         if(!raw || raw <= 0){ showStatus('Ingresa un monto de ' + label + ' válido.', true); return; }
@@ -4051,6 +4070,9 @@ if ("serviceWorker" in navigator) {
             pctIva: matches ? piv : null,
             base: c.base, iva: c.iva
           });
+        } else if(isNc){
+          var numInput = form.querySelector('.pago-nc-num-input');
+          addAbonoToInvoice(btn.getAttribute('data-name'), btn.getAttribute('data-duedate'), raw, dateInput && dateInput.value, btn, {kind: 'nc', ncNumber: numInput ? numInput.value.trim() : ''});
         } else {
           addAbonoToInvoice(btn.getAttribute('data-name'), btn.getAttribute('data-duedate'), raw, dateInput && dateInput.value, btn);
         }
@@ -4173,7 +4195,7 @@ if ("serviceWorker" in navigator) {
       amount: -abono,
       createdAt: new Date().toISOString(),
       addedBy: state.userName,
-      origin: (extra && extra.kind === 'retencion') ? 'retencion' : 'abono',
+      origin: (extra && extra.kind === 'retencion') ? 'retencion' : ((extra && extra.kind === 'nc') ? 'notacredito' : 'abono'),
       isDistribuidor: true,
       abonoDate: dateStr || todayDateStr()
     };
@@ -4184,12 +4206,14 @@ if ("serviceWorker" in navigator) {
       doc.retIva = extra.iva;
     }
     var isRetDoc = !!(extra && extra.kind === 'retencion');
+    var isNcDoc = !!(extra && extra.kind === 'nc');
+    if(isNcDoc && extra.ncNumber) doc.ncNumber = extra.ncNumber;
     if(dueDate) doc.dueDate = dueDate;
     ensureUser(function(){
       state.db.collection('pendingPayments').add(doc).then(function(){
         state.openAbonoRow = null;
-        showStatus((isRetDoc ? 'Retención registrada: ' : 'Abono registrado: ') + fmtMoney(abono) + ' a la cuenta de ' + client + '.');
-      }).catch(function(){ showStatus('No se pudo registrar ' + (isRetDoc ? 'la retención.' : 'el abono.'), true); }).then(function(){
+        showStatus((isRetDoc ? 'Retención registrada: ' : (isNcDoc ? 'Nota de crédito registrada: ' : 'Abono registrado: ')) + fmtMoney(abono) + ' a la cuenta de ' + client + '.');
+      }).catch(function(){ showStatus('No se pudo registrar ' + (isRetDoc ? 'la retención.' : (isNcDoc ? 'la nota de crédito.' : 'el abono.')), true); }).then(function(){
         _addingAbono = false;
         if(btnEl) btnEl.disabled = false;
       });
@@ -4752,7 +4776,7 @@ if ("serviceWorker" in navigator) {
         return Promise.resolve('Movimiento revertido. Ojo: su línea de ' + line.name + ' en Pagos ya estaba pagada, revísala a mano.');
       }
       var group = (state.payments || []).filter(function(p){ return p.name === line.name && (p.dueDate||'') === (line.dueDate||''); });
-      var hasSettle = group.some(function(p){ return p.origin === 'abono' || p.origin === 'retencion'; });
+      var hasSettle = group.some(function(p){ return p.origin === 'abono' || p.origin === 'retencion' || p.origin === 'notacredito'; });
       var rest = group.filter(function(p){ return p.origin === 'venta' && p.status !== 'paid' && p.id !== line.id; })
         .sort(function(a,b){ return String(a.createdAt).localeCompare(String(b.createdAt)); });
       var batch = state.db.batch();
@@ -9639,7 +9663,7 @@ if ("serviceWorker" in navigator) {
   // Reporte de lo que está pendiente de cobro y viene de ventas de Grace: por cliente, con sus productos
   // (sueltos o kits) y el monto. Solo lee los pagos pendientes que ya están cargados.
   function buildGracePendText(){
-    var pend = state.payments.filter(function(pg){ return pg.status !== 'paid' && pg.origin !== 'abono' && pg.origin !== 'retencion' && pg.origin !== 'envio' && isGracePay(pg); });
+    var pend = state.payments.filter(function(pg){ return pg.status !== 'paid' && pg.origin !== 'abono' && pg.origin !== 'retencion' && pg.origin !== 'notacredito' && pg.origin !== 'envio' && isGracePay(pg); });
     var lines = [];
     lines.push('💰 *Pagos pendientes de Grace* – ' + fmtDateDMY(new Date().toISOString()));
     lines.push('');
