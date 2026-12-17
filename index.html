@@ -2977,6 +2977,7 @@ if ("serviceWorker" in navigator) {
   // ---------------- Utility ----------------
   function fmtInt(n){ return (n||0).toLocaleString('es-EC'); }
   function fmtMoney(n){ return '$' + (n||0).toLocaleString('es-EC', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+  function fmtCajas(n){ return n.toLocaleString('es-EC', {maximumFractionDigits:1}) + (Math.abs(n - 1) < 0.001 ? ' caja' : ' cajas'); }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function slugSafe(id){ return id; }
   function relTime(iso){
@@ -3837,7 +3838,7 @@ if ("serviceWorker" in navigator) {
         var key = (pg.name||'') + '|' + (pg.dueDate||'');
         if(!distribGroupIndex.hasOwnProperty(key)){
           distribGroupIndex[key] = distribGroups.length;
-          distribGroups.push({name: pg.name, dueDate: pg.dueDate, amount: 0, products: 0, shipping: 0, abonos: 0, abonoList: [], retencion: 0, retDate: '', nc: 0, ncList: [], ids: [], labels: [], key: key});
+          distribGroups.push({name: pg.name, dueDate: pg.dueDate, amount: 0, products: 0, shipping: 0, abonos: 0, abonoList: [], retencion: 0, retDate: '', nc: 0, ncList: [], ids: [], labels: [], cajasMap: {}, key: key});
         }
         var grp = distribGroups[distribGroupIndex[key]];
         grp.amount += (pg.amount||0);
@@ -3860,6 +3861,7 @@ if ("serviceWorker" in navigator) {
         } else {
           grp.products += (pg.amount||0);
           if(pg.productLabel && grp.labels.indexOf(pg.productLabel) === -1) grp.labels.push(pg.productLabel);
+          if(pg.productLabel && pg.cajas > 0) grp.cajasMap[pg.productLabel] = (grp.cajasMap[pg.productLabel] || 0) + pg.cajas;
         }
       });
       html += '<div class="pagos-list" style="margin-bottom:14px;">';
@@ -3869,7 +3871,7 @@ if ("serviceWorker" in navigator) {
         var abonoOpen = (state.openAbonoRow === grp.key);
         html += '<div class="pago-item pago-item-distrib' + (overdue?' overdue':'') + '">'
           + '<span class="pago-name">' + esc(grp.name) + '<span class="pago-distrib-tag">Distribuidor</span>'
-          + (grp.labels.length ? ('<div class="pago-distrib-products">' + esc(grp.labels.join(' · ')) + '</div>') : '')
+          + (grp.labels.length ? ('<div class="pago-distrib-products">' + esc(grp.labels.map(function(l){ return l + (grp.cajasMap[l] ? ': ' + fmtCajas(grp.cajasMap[l]) : ''); }).join(Object.keys(grp.cajasMap).length ? '  |  ' : ' · ')) + '</div>') : '')
           + (grp.shipping > 0 ? ('<div class="pago-distrib-products">Productos: ' + fmtMoney(grp.products) + ' + Envío: ' + fmtMoney(grp.shipping) + '</div>') : '')
           + ((grp.abonos > 0 || grp.retencion > 0 || grp.nc > 0) ? ('<div class="pago-abono-line">'
               + '<span class="pago-seg pago-seg-total">Total factura ' + fmtMoney(grp.products + grp.shipping) + '</span>'
@@ -4264,13 +4266,19 @@ if ("serviceWorker" in navigator) {
   // Resume los movimientos de una venta en corchetes por línea (Endurance/HCF/Recovery),
   // con los sabores como pastillas "Sabor cantidad" y, si hay varios envases, subtítulo por presentación.
   function clienteInfo(m){
-    var p = m.productId ? findProduct(m.productId) : null;
+    var p = m.productId ? (m.smx ? findSupermaxiProduct(m.productId) : findProduct(m.productId)) : null;
     var parts = (m.productLabel||'').split(' · ');
     return {
       cat: (p && p.category) || 'OTROS',
       pres: (p && p.presentation) || parts[0] || '',
       flavor: (p && p.flavor) || parts.slice(1).join(' · ') || m.productLabel || ''
     };
+  }
+  // Cajas de una venta de Supermaxi (unidades / unidades por caja); null si no es de Supermaxi o no se sabe.
+  function smxBoxesOf(m){
+    if(!m.smx) return null;
+    var q = m.productId ? findSupermaxiProduct(m.productId) : null;
+    return (q && q.unitsPerBox) ? (movementUnits(m) / q.unitsPerBox) : null;
   }
   function clienteGiftsHtml(gifts){
     var by = {}, order = [], nU = 0;
@@ -4288,22 +4296,24 @@ if ("serviceWorker" in navigator) {
       var inf = clienteInfo(m);
       var c = cats[inf.cat] = cats[inf.cat] || {pres:{}, order:[]};
       var pr = c.pres[inf.pres];
-      if(!pr){ pr = c.pres[inf.pres] = {fl:{}, forder:[]}; c.order.push(inf.pres); }
+      if(!pr){ pr = c.pres[inf.pres] = {fl:{}, bx:{}, forder:[]}; c.order.push(inf.pres); }
       if(!(inf.flavor in pr.fl)){ pr.fl[inf.flavor] = 0; pr.forder.push(inf.flavor); }
       pr.fl[inf.flavor] += (m.qty||0);
+      var bxm = smxBoxesOf(m);
+      if(bxm != null) pr.bx[inf.flavor] = (pr.bx[inf.flavor] || 0) + bxm;
     });
     var keys = CLIENTE_CAT_ORDER.filter(function(k){ return cats[k]; }).concat(Object.keys(cats).filter(function(k){ return CLIENTE_CAT_ORDER.indexOf(k) < 0; }));
     var html = '<div class="cli-groups">';
     keys.forEach(function(k){
-      var c = cats[k], nFl = 0, nU = 0;
-      c.order.forEach(function(pn){ var pr = c.pres[pn]; nFl += pr.forder.length; pr.forder.forEach(function(f){ nU += pr.fl[f]; }); });
+      var c = cats[k], nFl = 0, nU = 0, nBx = 0, allBx = true;
+      c.order.forEach(function(pn){ var pr = c.pres[pn]; nFl += pr.forder.length; pr.forder.forEach(function(f){ nU += pr.fl[f]; if(f in pr.bx) nBx += pr.bx[f]; else allBx = false; }); });
       var one = c.order.length === 1;
-      var sub = (one && c.order[0] ? (esc(c.order[0]) + ' · ') : '') + nFl + (nFl === 1 ? ' sabor' : ' sabores') + ' · ' + fmtInt(nU) + ' u';
+      var sub = (one && c.order[0] ? (esc(c.order[0]) + ' · ') : '') + nFl + (nFl === 1 ? ' sabor' : ' sabores') + ' · ' + (allBx ? fmtCajas(nBx) : fmtInt(nU) + ' u');
       html += '<div class="cli-br" data-cat="' + esc(k) + '"><div class="cli-br-h">' + esc(CLIENTE_CAT_NAMES[k] || k) + ' <span>' + sub + '</span></div>';
       c.order.forEach(function(pn){
         var pr = c.pres[pn];
         if(!one) html += '<div class="cli-pres">' + esc(pn) + '</div>';
-        html += '<div class="cli-chips">' + pr.forder.map(function(f){ return '<span class="cli-chip">' + esc(f) + '<b>' + fmtInt(pr.fl[f]) + '</b></span>'; }).join('') + '</div>';
+        html += '<div class="cli-chips">' + pr.forder.map(function(f){ return '<span class="cli-chip">' + esc(f) + '<b>' + ((f in pr.bx) ? fmtCajas(pr.bx[f]) : fmtInt(pr.fl[f])) + '</b></span>'; }).join('') + '</div>';
       });
       html += '</div>';
     });
@@ -4326,6 +4336,8 @@ if ("serviceWorker" in navigator) {
     // movimiento original queda marcado como revertido y no debe seguir
     // apareciendo aquí como si esa cantidad se le hubiese vendido al cliente.
     var entries = source.filter(function(m){ return m.client && m.client.trim() && m.type === 'venta' && !m.reversed; });
+    // Ventas de la bodega Supermaxi con nombre de cliente (colección aparte): se muestran en cajas.
+    entries = entries.concat((state.supermaxiMovements || []).filter(function(m){ return m.client && m.client.trim() && m.type === 'venta' && !m.reversed; }).map(function(m){ return Object.assign({}, m, {smx: true}); }));
     // Cortesías con nombre (regalos): no suman dinero, pero se muestran dentro de la venta del mismo
     // cliente de ese día; si ese día no hubo venta, aparecen en su propia tarjeta.
     var gifts = source.filter(function(m){ return m.client && m.client.trim() && m.type === 'salida' && m.reason === 'cortesia' && !m.reversed; });
@@ -4425,6 +4437,8 @@ if ("serviceWorker" in navigator) {
         return;
       }
       var totalQty = g.items.reduce(function(s,m2){ return s + (m2.qty||0); }, 0);
+      var allSmx = g.items.every(function(m2){ return smxBoxesOf(m2) != null; });
+      var totalBx = allSmx ? g.items.reduce(function(s,m2){ return s + smxBoxesOf(m2); }, 0) : 0;
       var cntTxt = g.items.length + (g.items.length === 1 ? ' producto' : ' productos');
       // Si hay kits en la tarjeta, se cuentan como kits (cada kitId = 1 kit), no como productos sueltos.
       var kitSeen = {}, kitByType = {}, kitTypes = [], loose = 0;
@@ -4441,7 +4455,7 @@ if ("serviceWorker" in navigator) {
         if(loose) kParts.push(loose + (loose === 1 ? ' producto' : ' productos'));
         cntTxt = kParts.join(' + ');
       }
-      html += '<div class="cliente-item"><div class="cliente-item-head"><span class="cliente-name">' + esc(g.client) + noteHtml + ' <span class="cliente-count">(' + cntTxt + ' · ' + fmtInt(totalQty) + ' u' + giftTag + ')</span>' + clienteTotalHtml(g.items) + '</span><span class="cliente-detail">' + dateHtml + '</span></div>' + clienteGroupsHtml(g.items, g.gifts) + '</div>';
+      html += '<div class="cliente-item"><div class="cliente-item-head"><span class="cliente-name">' + esc(g.client) + noteHtml + ' <span class="cliente-count">(' + cntTxt + ' · ' + (allSmx ? fmtCajas(totalBx) : fmtInt(totalQty) + ' u') + giftTag + ')</span>' + clienteTotalHtml(g.items) + '</span><span class="cliente-detail">' + dateHtml + '</span></div>' + clienteGroupsHtml(g.items, g.gifts) + '</div>';
     });
     html += '</div></div>';
     finish(html);
@@ -13231,7 +13245,7 @@ if ("serviceWorker" in navigator) {
       ensureUser(function(){
         var smxRes = applySupermaxiMovement(p, mode, qty, client, note);
         if(mode === 'venta' && client && smxRes && smxRes.then){
-          smxRes.then(function(r){ if(r && r.revenue > 0) offerSmxPending(client, note, r.revenue, p.presentation + ' · ' + p.flavor); });
+          smxRes.then(function(r){ if(r && r.revenue > 0) offerSmxPending(client, note, r.revenue, p.presentation + ' · ' + p.flavor, r.moved, p.unitsPerBox ? (r.moved / p.unitsPerBox) : 0); });
         }
         if(mode === 'venta' && client) noteClientUsed(client);
         if(mode === 'venta' && note) noteNoteUsed(note);
@@ -13281,7 +13295,7 @@ if ("serviceWorker" in navigator) {
       var extraNote = (type === 'venta' && moved < qty) ? (' (se ajustó a ' + moved + ' u. porque no había más stock)') : '';
       var movedStr = product.unitsPerBox ? ((moved/product.unitsPerBox).toLocaleString('es-EC',{maximumFractionDigits:1}) + ' cajas (' + moved + ' u.)') : (moved + ' u.');
       showStatus((type==='venta' ? 'Venta de Supermaxi registrada: ' : 'Ingreso a Supermaxi registrado: ') + movedStr + ' de ' + product.flavor + '.' + extraNote);
-      return {revenue: saleRevenue};
+      return {revenue: saleRevenue, moved: Math.abs(actualDelta)};
     }).catch(function(){
       showStatus('No se pudo registrar el movimiento de Supermaxi.', true);
       return null;
@@ -13291,11 +13305,13 @@ if ("serviceWorker" in navigator) {
   // Después de una venta de Supermaxi con cliente: pregunta si suma el monto (con IVA) a una cuenta
   // de distribuidor en Pagos pendientes. Las líneas del mismo pedido se suman a la misma cuenta.
   function smxPendName(client, note){
-    var m = /#\s*(\d+(?:\.\d+)?)/.exec(note || '');
+    note = (note || '').trim();
+    if(note && note.toLowerCase().indexOf(client.toLowerCase()) !== -1) return note;
+    var m = /#\s*(\d+(?:\.\d+)?)/.exec(note);
     if(m) return client + ' #' + m[1];
     return (client + (note ? ' ' + note : '')).trim();
   }
-  function offerSmxPending(client, note, amount, label){
+  function offerSmxPending(client, note, amount, label, units, cajas){
     amount = Math.round((amount || 0) * 100) / 100;
     if(!(amount > 0)) return;
     var name = smxPendName(client, note);
@@ -13304,7 +13320,7 @@ if ("serviceWorker" in navigator) {
     var due = (last && last.name === name) ? last.due : (d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'));
     var scrim = document.getElementById('smxPendScrim'), box = document.getElementById('smxPendBox');
     box.innerHTML = '<h3>¿Sumar a Pagos pendientes?</h3>'
-      + '<p class="hint">Venta de ' + esc(label) + ' a ' + esc(client) + ': <b>' + esc(fmtMoney(amount)) + '</b> con IVA. Si la cuenta ya existe, se suma a su total.</p>'
+      + '<p class="hint">Venta de ' + esc(label) + (cajas > 0 ? (' (' + esc(fmtCajas(cajas)) + ')') : '') + ' a ' + esc(client) + ': <b>' + esc(fmtMoney(amount)) + '</b> con IVA. Si la cuenta ya existe, se suma a su total.</p>'
       + '<div class="field"><label for="smxPendName">Cuenta (factura)</label><input id="smxPendName" type="text" maxlength="60" value="' + esc(name) + '"></div>'
       + '<div class="field"><label for="smxPendDue">Vencimiento</label><input id="smxPendDue" type="date" value="' + esc(due) + '"></div>'
       + '<div class="modal-actions"><button class="cancel-btn" id="smxPendNo" type="button">Ahora no</button><button class="confirm-btn" id="smxPendYes" type="button">Sumar a Pagos</button></div>';
@@ -13318,23 +13334,13 @@ if ("serviceWorker" in navigator) {
       if(!state.db){ showStatus('Sin conexión a datos en vivo.', true); return; }
       this.disabled = true;
       ensureUser(function(){
-        state.db.collection('pendingPayments').where('name', '==', nm).get().then(function(snap){
-          var base = snap.docs.filter(function(x){ var q = x.data(); return q.status !== 'paid' && !q.origin && q.isDistribuidor && (q.dueDate || '') === (dueV || ''); })[0];
-          if(base){
-            return state.db.runTransaction(function(tx){
-              return tx.get(base.ref).then(function(sn){
-                var cur = parseFloat(sn.data().amount) || 0;
-                tx.update(base.ref, {amount: Math.round((cur + amount) * 100) / 100});
-              });
-            }).then(function(){ return 'sumada'; });
-          }
-          var nd = { name: nm, amount: amount, createdAt: new Date().toISOString(), addedBy: state.userName, isDistribuidor: true };
-          if(dueV) nd.dueDate = dueV;
-          return state.db.collection('pendingPayments').add(nd).then(function(){ return 'creada'; });
-        }).then(function(how){
+        var nd = { name: nm, amount: amount, createdAt: new Date().toISOString(), addedBy: state.userName, isDistribuidor: true, origin: 'venta', productLabel: label, qty: units || 0 };
+        if(cajas > 0) nd.cajas = Math.round(cajas * 100) / 100;
+        if(dueV) nd.dueDate = dueV;
+        state.db.collection('pendingPayments').add(nd).then(function(){
           state.smxPendLast = {name: nm, due: dueV};
           close();
-          showStatus((how === 'sumada' ? 'Sumado a la cuenta ' : 'Cuenta creada en Pagos pendientes: ') + nm + ' (' + fmtMoney(amount) + ').');
+          showStatus('Sumado a Pagos pendientes: ' + nm + ' (' + fmtMoney(amount) + ').');
         }).catch(function(){ showStatus('No se pudo registrar en Pagos pendientes.', true); close(); });
       });
     });
