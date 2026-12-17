@@ -2206,6 +2206,10 @@ if ("serviceWorker" in navigator) {
   <div class="modal" id="orderImportBox"></div>
 </div>
 
+<div class="modal-scrim" id="smxPendScrim">
+  <div class="modal scope-supermaxi" id="smxPendBox"></div>
+</div>
+
 <div class="modal-scrim" id="editModalScrim">
   <div class="modal" id="editModalBox">
     <h3 id="editModalTitle">Editar producto</h3>
@@ -13225,7 +13229,10 @@ if ("serviceWorker" in navigator) {
       var noteInput = document.getElementById('snoteInput-' + sid);
       var note = noteInput ? noteInput.value.trim() : '';
       ensureUser(function(){
-        applySupermaxiMovement(p, mode, qty, client, note);
+        var smxRes = applySupermaxiMovement(p, mode, qty, client, note);
+        if(mode === 'venta' && client && smxRes && smxRes.then){
+          smxRes.then(function(r){ if(r && r.revenue > 0) offerSmxPending(client, note, r.revenue, p.presentation + ' · ' + p.flavor); });
+        }
         if(mode === 'venta' && client) noteClientUsed(client);
         if(mode === 'venta' && note) noteNoteUsed(note);
         state.openSupermaxiRow = null;
@@ -13241,8 +13248,8 @@ if ("serviceWorker" in navigator) {
     var delta = type === 'venta' ? -qty : qty;
     var nowIso = new Date().toISOString();
     var productRef = state.db.doc('supermaxiProducts/' + product.id);
-    var actualDelta = 0;
-    state.db.runTransaction(function(tx){
+    var actualDelta = 0, saleRevenue = 0;
+    return state.db.runTransaction(function(tx){
       return tx.get(productRef).then(function(doc){
         var currentStock = (doc.exists && doc.data().stock) || 0;
         var newStock = Math.max(0, currentStock + delta);
@@ -13266,6 +13273,7 @@ if ("serviceWorker" in navigator) {
       // no cambian de monto retroactivamente en Ranking/Reportes.
       if(type === 'venta'){
         doc.revenue = Math.abs(actualDelta) * (product.pvpPerUnit || 0);
+        saleRevenue = doc.revenue;
       }
       return state.db.collection('supermaxiMovements').add(doc);
     }).then(function(){
@@ -13273,8 +13281,62 @@ if ("serviceWorker" in navigator) {
       var extraNote = (type === 'venta' && moved < qty) ? (' (se ajustó a ' + moved + ' u. porque no había más stock)') : '';
       var movedStr = product.unitsPerBox ? ((moved/product.unitsPerBox).toLocaleString('es-EC',{maximumFractionDigits:1}) + ' cajas (' + moved + ' u.)') : (moved + ' u.');
       showStatus((type==='venta' ? 'Venta de Supermaxi registrada: ' : 'Ingreso a Supermaxi registrado: ') + movedStr + ' de ' + product.flavor + '.' + extraNote);
+      return {revenue: saleRevenue};
     }).catch(function(){
       showStatus('No se pudo registrar el movimiento de Supermaxi.', true);
+      return null;
+    });
+  }
+
+  // Después de una venta de Supermaxi con cliente: pregunta si suma el monto (con IVA) a una cuenta
+  // de distribuidor en Pagos pendientes. Las líneas del mismo pedido se suman a la misma cuenta.
+  function smxPendName(client, note){
+    var m = /#\s*(\d+(?:\.\d+)?)/.exec(note || '');
+    if(m) return client + ' #' + m[1];
+    return (client + (note ? ' ' + note : '')).trim();
+  }
+  function offerSmxPending(client, note, amount, label){
+    amount = Math.round((amount || 0) * 100) / 100;
+    if(!(amount > 0)) return;
+    var name = smxPendName(client, note);
+    var last = state.smxPendLast;
+    var d = new Date(); d.setDate(d.getDate() + 30);
+    var due = (last && last.name === name) ? last.due : (d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'));
+    var scrim = document.getElementById('smxPendScrim'), box = document.getElementById('smxPendBox');
+    box.innerHTML = '<h3>¿Sumar a Pagos pendientes?</h3>'
+      + '<p class="hint">Venta de ' + esc(label) + ' a ' + esc(client) + ': <b>' + esc(fmtMoney(amount)) + '</b> con IVA. Si la cuenta ya existe, se suma a su total.</p>'
+      + '<div class="field"><label for="smxPendName">Cuenta (factura)</label><input id="smxPendName" type="text" maxlength="60" value="' + esc(name) + '"></div>'
+      + '<div class="field"><label for="smxPendDue">Vencimiento</label><input id="smxPendDue" type="date" value="' + esc(due) + '"></div>'
+      + '<div class="modal-actions"><button class="cancel-btn" id="smxPendNo" type="button">Ahora no</button><button class="confirm-btn" id="smxPendYes" type="button">Sumar a Pagos</button></div>';
+    scrim.classList.add('open');
+    function close(){ scrim.classList.remove('open'); }
+    document.getElementById('smxPendNo').addEventListener('click', close);
+    document.getElementById('smxPendYes').addEventListener('click', function(){
+      var nm = document.getElementById('smxPendName').value.trim();
+      var dueV = document.getElementById('smxPendDue').value;
+      if(!nm){ showStatus('Escribe el nombre de la cuenta.', true); return; }
+      if(!state.db){ showStatus('Sin conexión a datos en vivo.', true); return; }
+      this.disabled = true;
+      ensureUser(function(){
+        state.db.collection('pendingPayments').where('name', '==', nm).get().then(function(snap){
+          var base = snap.docs.filter(function(x){ var q = x.data(); return q.status !== 'paid' && !q.origin && q.isDistribuidor && (q.dueDate || '') === (dueV || ''); })[0];
+          if(base){
+            return state.db.runTransaction(function(tx){
+              return tx.get(base.ref).then(function(sn){
+                var cur = parseFloat(sn.data().amount) || 0;
+                tx.update(base.ref, {amount: Math.round((cur + amount) * 100) / 100});
+              });
+            }).then(function(){ return 'sumada'; });
+          }
+          var nd = { name: nm, amount: amount, createdAt: new Date().toISOString(), addedBy: state.userName, isDistribuidor: true };
+          if(dueV) nd.dueDate = dueV;
+          return state.db.collection('pendingPayments').add(nd).then(function(){ return 'creada'; });
+        }).then(function(how){
+          state.smxPendLast = {name: nm, due: dueV};
+          close();
+          showStatus((how === 'sumada' ? 'Sumado a la cuenta ' : 'Cuenta creada en Pagos pendientes: ') + nm + ' (' + fmtMoney(amount) + ').');
+        }).catch(function(){ showStatus('No se pudo registrar en Pagos pendientes.', true); close(); });
+      });
     });
   }
 
