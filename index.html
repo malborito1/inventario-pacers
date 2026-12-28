@@ -8626,7 +8626,16 @@ if ("serviceWorker" in navigator) {
         productLabel: product.presentation + ' · ' + product.flavor,
         discountPct: discountPct || 0
       };
-      return (payRef ? payRef.set(payDoc) : col.add(payDoc)).then(function(){ return amount; });
+      return (payRef ? payRef.set(payDoc) : col.add(payDoc)).then(function(){
+        // La línea de Pagos absorbe el ajuste de centavos de la factura; la venta guarda ese mismo
+        // monto para que Clientes, Ranking y Reportes sumen igual que la factura.
+        if(payRef && amount !== line.total && state.db){
+          return state.db.collection('movements').where('paymentId', '==', payRef.id).get().then(function(ms){
+            return Promise.all(ms.docs.filter(function(d){ return d.data().type === 'venta'; }).map(function(d){ return d.ref.update({revenue: amount}); }));
+          }).catch(function(){}).then(function(){ return amount; });
+        }
+        return amount;
+      });
     }).then(function(amount){
       var descNote = (discountPct>0) ? (' (' + discountPct + '% desc.)') : '';
       showStatus('Cuenta por cobrar registrada en Pagos: ' + fmtMoney(amount) + ' de ' + displayName + descNote + '.');
