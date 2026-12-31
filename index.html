@@ -1861,6 +1861,8 @@ if ("serviceWorker" in navigator) {
   .fc-of{padding:6px 12px 9px; font-size:11.5px; color:var(--text-muted);}
   .fc-foot{font-size:11.5px; color:var(--text-muted); margin:12px 2px 0;}
   .fc-tag{display:inline-block; font-size:11px; font-weight:600; padding:0 7px; border-radius:999px; margin:2px 4px 0 0; border:1px solid var(--border); color:var(--text-muted);}
+    .fc-tag.man{background:var(--surface); border-color:var(--text-muted); color:var(--text);} .fc-man-del{cursor:pointer; margin-left:3px; text-decoration:none;}
+  .fc-man{padding:2px 12px 10px; font-size:12px; color:var(--text-muted);} .fc-man select{max-width:210px; font-size:12px; padding:2px 4px;} .fc-man input{width:52px; font-size:12px; padding:2px 4px;} .fc-man button{font-size:12px; padding:2px 10px; cursor:pointer;}
   .fc-tag.smx{background:var(--fc-sug-tint); border-color:var(--fc-sug); color:var(--fc-sug);} .fc-tag.bod{background:var(--imports-tint); color:var(--imports-color);}
   @media (min-width:760px){ .fc-ob.two{column-count:2; column-gap:28px;} .fc-ob.two .fc-pl{break-inside:avoid;} }
   @media (max-width:760px){ .fc-cards{grid-template-columns:1fr;} }
@@ -5653,6 +5655,10 @@ if ("serviceWorker" in navigator) {
       var prodByKey = {}; products.forEach(function(p){ prodByKey[p.key] = p; });
       smxCtx.plan.forEach(function(pl){ Object.keys(pl.oth).forEach(function(key){ var x = pl.oth[key], pp = prodByKey[key]; if(pp) pp.known.push({date: pl.arrival, units: x.units, imp: 'Pedido ' + (pl.k + 1), planned: true}); }); });
     }
+    if(smxCtx){
+      var manI = fcManualGet(), prodByKey2 = {}; products.forEach(function(p){ prodByKey2[p.key] = p; });
+      Object.keys(manI).forEach(function(key){ var n = parseInt(manI[key], 10), pp = prodByKey2[key]; if(pp && n > 0) pp.known.push({date: smxCtx.plan[0].arrival, units: n * pp.upc, imp: 'A mano', planned: true}); });
+    }
     var base = FCE.plan(products, fcOpts(today, S, []));
     var ideal = base.ideal;
     // opciones para el primer pedido: lo ideal, y los dos meses siguientes (primera semana)
@@ -5701,8 +5707,13 @@ if ("serviceWorker" in navigator) {
       c1 = '<div class="fc-card"><small>Tu pedido</small><b>' + (pl.length ? 'Ya planeado' : 'Nada por pedir ahora') + '</b><span>' + (pl.length ? esc(pl[0].name) + ' · llega ~' + fcFmtD(pl[0].date) : 'Lo que tienes y lo que viene alcanza por ahora') + '</span></div>';
     }
     var c2 = '<div class="fc-card"><small>Se acaba primero</small><b>' + (firstOut ? esc(fcName(firstOut.p)) : '-') + '</b><span>' + (firstOut ? 'hacia el ' + fcFmtD(firstOut.runout) + ' (con lo que ya viene)' : 'nada en los próximos 5 años') + '</span></div>';
+    var smxC3 = '';
     if(smxCtx){
-      var sp1 = smxCtx.plan[0], sB = sp1.tot.cartons + sp1.othTot.boxes;
+      var sp2 = smxCtx.plan[1];
+      if(sp2) smxC3 = '<div class="fc-card fc-sug"><small>📌 Pedido 2 (con Supermaxi)</small><b>antes del ' + fcFmtD(sp2.orderDate) + '</b><span>' + (sp2.tot.cartons + sp2.othTot.boxes) + ' cajas · llega ~' + fcFmtD(sp2.arrival) + ' · cubre Supermaxi hasta el ' + fcFmtD(sp2.cover[sp2.cover.length - 1]) + '</span></div>';
+    }
+    if(smxCtx){
+      var sp1 = smxCtx.plan[0], sB = sp1.tot.cartons + sp1.othTot.boxes; Object.keys(fcManualGet()).forEach(function(k2){ var n2 = parseInt(fcManualGet()[k2], 10); if(n2 > 0 && prodByKey2 && prodByKey2[k2]) sB += n2; });
       c1 = '<div class="fc-card"><small>Pedido 1 (con Supermaxi)</small><b>pedir hoy</b><span>' + sB + ' cajas · llega ~' + fcFmtD(sp1.arrival) + ' · el detalle está abajo</span></div>';
     }
     var a1 = autoG[0], c3;
@@ -5712,6 +5723,7 @@ if ("serviceWorker" in navigator) {
     } else {
       c3 = '<div class="fc-card fc-sug"><small>💡 Siguiente pedido sugerido</small><b>Nada por ahora</b><span>Se recalcula con tus ventas</span></div>';
     }
+    if(smxC3) c3 = smxC3;
     var cards = '<div class="fc-cards">' + c1 + c2 + c3 + '</div>';
 
     // ---- avisos
@@ -6002,6 +6014,14 @@ if ("serviceWorker" in navigator) {
     }
     return plan;
   }
+  // Cajas que Daniel agrega a mano al Pedido 1 (ej: Green Apple, que es edicion limitada y no se calcula sola). Se guarda en este navegador.
+  function fcManualGet(){ return state.fcManualCloud || {}; }
+  function fcManualSet(m){
+    state.fcManualCloud = m;
+    if(!state.db){ return; }
+    state.db.collection('fcManual').doc('pedido1').set({items: m, updatedAt: firebase.firestore.FieldValue.serverTimestamp(), user: state.userName || ''})
+      .catch(function(err){ console.error(err); showStatus('No se pudo guardar lo que agregaste a mano. Revisa tu conexión e inténtalo de nuevo.', true); });
+  }
   function fcSmxName(q){ return (q.category === 'HCF' ? 'HCF' : (q.category === 'ENDURANCE' ? 'Endurance' : q.category)) + ' ' + q.flavor + (fcNorm(q.presentation) === '30 servings' ? ' · funda 30' : ' · sachets'); }
   function fcSmxCtx(today, S){
     var dem = fcSmxDemand();
@@ -6035,10 +6055,12 @@ if ("serviceWorker" in navigator) {
     }
     var okN = 0; for(var i = 0; i < P1.cal.length && P1.cal[i].ok; i++) okN++;
     var firstBad = P1.cal.filter(function(c){ return !c.ok; })[0], lastOk = okN ? P1.cal[okN - 1].date : null;
-    var allBoxes = P1.tot.cartons + P1.othTot.boxes, allCost = P1.tot.cost + P1.othTot.cost;
+    var allBoxes = P1.tot.cartons + P1.othTot.boxes, allCost = P1.tot.cost + P1.othTot.cost, manN = 0;
+    (function(){ var mm = fcManualGet(), cm0 = fcCostMap(), idk = {}; (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(pr) idk[fcKey(p.category, pr, p.flavor)] = p.id; });
+      (B && B.products || []).forEach(function(p){ var n = parseInt(mm[p.key], 10); if(n > 0){ manN += n; allBoxes += n; var c = cm0[idk[p.key]]; allCost += n * p.upc * (c ? (c.uio || 0) : 0); } }); })();
     var c1 = '<div class="fc-card' + (firstBad ? ' warn' : '') + '"><small>Tu stock de Supermaxi alcanza</small><b>' + okN + (okN === 1 ? ' pedido' : ' pedidos') + '</b><span>' + (lastOk ? 'hasta el ' + fcFmtD(lastOk) : 'ya no alcanza ni para el próximo') + (firstBad ? ' · el ' + fcFmtD(firstBad.date) + ' no lo puedes cumplir' : '') + '</span></div>';
     var c2 = '<div class="fc-card"><small>Si pides hoy, llega</small><b>~' + fcFmtD(P1.arrival) + '</b><span>en ' + lead + ' días · primer pedido que ya cubres: ' + fcFmtD(P1.cover[0]) + '</span></div>';
-    var c3 = '<div class="fc-card fc-sug"><small>Pedido 1 completo (hoy)</small><b>' + allBoxes + ' cajas Tailwind</b><span>~' + esc(fm(allCost)) + ' · Supermaxi ' + P1.tot.cartons + ' + bodega ' + P1.othTot.boxes + '</span></div>';
+    var c3 = '<div class="fc-card fc-sug"><small>Pedido 1 completo (hoy)</small><b>' + allBoxes + ' cajas Tailwind</b><span>~' + esc(fm(allCost)) + ' · Supermaxi ' + P1.tot.cartons + ' + bodega ' + P1.othTot.boxes + (manN ? ' + a mano ' + manN : '') + '</span></div>';
     var ctl = '<div class="fc-controls">' + seg('Pedidos de Supermaxi que cubre cada importación', 'smxN', [[4, '4'], [6, '6'], [8, '8']]) + seg('La mercadería llega en', 'smxLead', [[35, '35 días'], [45, '45 días'], [52, '52 días']]) + '</div>';
     var calNote = '<div class="fc-note' + (firstBad ? ' warn' : ' ok') + '">📅 Hasta que llegue la importación: ' + P1.cal.map(function(c){
       return '<b>' + fcFmtD(c.date) + '</b> ' + (c.ok ? '✓' : '✗ sin stock (avísale a Supermaxi que ese pedido no lo haga)'); }).join(' · ') + '. Con el Pedido 1 ya cubres: ' + P1.cover.map(fcFmtD).join(', ') + '.</div>';
@@ -6048,24 +6070,38 @@ if ("serviceWorker" in navigator) {
     }).join('');
     var tblS = '<div class="rt-wrap"><table class="rt-table smx-table"><thead><tr><th>Stock Supermaxi</th><th class="n">Cajas hoy</th><th class="n">Por pedido</th><th class="n">Alcanza (pedidos)</th></tr></thead><tbody>' + rowsS + '</tbody></table></div>';
     var byKey = {}; (B && B.products || []).forEach(function(p){ byKey[p.key] = p; });
+    var manual = fcManualGet(), cmM = fcCostMap(), idByKeyM = {};
+    (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(pr) idByKeyM[fcKey(p.category, pr, p.flavor)] = p.id; });
     var cards = plan.map(function(pl){
       var lines = {}, order = [];
       function ln(key, p){ if(!lines[key]){ lines[key] = {p: p, smx: null, bod: null}; order.push(key); } return lines[key]; }
       pl.rows.forEach(function(r){ if(r.cartons > 0){ var p = byKey[r.key]; ln(r.key || ('q' + r.q.id), p || {key: r.key, l: r.q.category, n: smxName(r.q), flavor: r.q.flavor, pres: r.q.presentation}).smx = r; } });
       Object.keys(pl.oth).forEach(function(key){ ln(key, pl.oth[key].p).bod = pl.oth[key]; });
+      var manTot = {boxes: 0, cost: 0};
+      if(pl.k === 0) Object.keys(manual).forEach(function(key){
+        var n = parseInt(manual[key], 10), pp = byKey[key]; if(!(n > 0) || !pp) return;
+        var c = cmM[idByKeyM[key]], cpu = c ? (c.uio || 0) : 0;
+        ln(key, pp).man = {boxes: n, cost: n * pp.upc * cpu, noCost: !(cpu > 0)}; manTot.boxes += n; manTot.cost += n * pp.upc * cpu;
+      });
       var arr = order.map(function(k){ return lines[k]; }).sort(function(a, b2){ return fcInvCmp(a.p, b2.p); });
       var html = arr.map(function(x){
-        var tot = (x.smx ? x.smx.cartons : 0) + (x.bod ? x.bod.boxes : 0), parts = [];
+        var tot = (x.smx ? x.smx.cartons : 0) + (x.bod ? x.bod.boxes : 0) + (x.man ? x.man.boxes : 0), parts = [];
         if(x.smx) parts.push('<span class="fc-tag smx">🏬 Supermaxi: ' + x.smx.cartons + ' (= ' + nf(x.smx.cajasSmx) + ' cajas de Supermaxi)</span>');
         if(x.bod) parts.push('<span class="fc-tag bod">📦 Bodega: ' + x.bod.boxes + '</span>');
+        if(x.man) parts.push('<span class="fc-tag man">✋ A mano: ' + x.man.boxes + ' <a class="fc-man-del" data-key="' + esc(x.p.key) + '" title="Quitar">✕</a></span>');
         var nm = x.p.pres ? fcName(x.p) : esc(x.p.n);
         return '<div class="fc-pl"><span>' + (x.p.pres ? fcPh(x.p) + esc(nm) + ' <small>' + esc(x.p.l) + '</small>' : esc(nm)) + '<br>' + parts.join(' ') + '</span><b>' + tot + ' caja' + (tot > 1 ? 's' : '') + '</b></div>';
       }).join('');
       var when = pl.k === 0 ? '<b>pedir hoy</b>' : 'pedir antes del <b>' + fcFmtD(pl.orderDate) + '</b>';
-      var tb = pl.tot.cartons + pl.othTot.boxes, tc = pl.tot.cost + pl.othTot.cost;
+      var tb = pl.tot.cartons + pl.othTot.boxes + manTot.boxes, tc = pl.tot.cost + pl.othTot.cost + manTot.cost;
+      var manUi = '';
+      if(pl.k === 0){
+        var opts2 = (B && B.products || []).slice().sort(fcInvCmp).map(function(p){ return '<option value="' + esc(p.key) + '">' + esc(p.l + ' ' + fcName(p)) + '</option>'; }).join('');
+        manUi = '<div class="fc-man">➕ Agregar a mano: <select class="fc-man-sel">' + opts2 + '</select> <input type="number" class="fc-man-n" min="1" value="1"> cajas <button type="button" class="fc-man-add">Agregar</button></div>';
+      }
       return '<div class="fc-order"><div class="fc-oh"><b>📌 Pedido ' + (pl.k + 1) + '</b><span>' + when + ' · llega ~' + fcFmtD(pl.arrival) + '</span><em>' + tb + ' cajas · ' + esc(fm(tc)) + '</em></div>'
         + '<div class="fc-ob two">' + (html || '<div class="fc-pl"><span>Nada que pedir</span></div>') + '</div>'
-        + '<div class="fc-of">🏬 Supermaxi: ' + pl.tot.cartons + ' cajas (' + esc(fm(pl.tot.cost)) + '), cubre los pedidos del ' + fcFmtD(pl.cover[0]) + ' al ' + fcFmtD(pl.cover[pl.cover.length - 1]) + '. 📦 Bodega general: ' + pl.othTot.boxes + ' cajas (' + esc(fm(pl.othTot.cost)) + '), te dura 6 meses desde que llegue.</div></div>';
+        + '<div class="fc-of">🏬 Supermaxi: ' + pl.tot.cartons + ' cajas (' + esc(fm(pl.tot.cost)) + '), cubre los pedidos del ' + fcFmtD(pl.cover[0]) + ' al ' + fcFmtD(pl.cover[pl.cover.length - 1]) + '. 📦 Bodega general: ' + pl.othTot.boxes + ' cajas (' + esc(fm(pl.othTot.cost)) + '), te dura 6 meses desde que llegue.' + (manTot.boxes ? ' ✋ A mano: ' + manTot.boxes + ' cajas (' + esc(fm(manTot.cost)) + ').' : '') + '</div>' + manUi + '</div>';
     }).join('');
     var cmp = [4, 6, 8].map(function(n){
       var Pn = fcSmxPlan(today, S, o, lead, n, 1, dem, LN)[0];
@@ -6104,6 +6140,16 @@ if ("serviceWorker" in navigator) {
     });
     document.querySelectorAll('.rt-mode button').forEach(function(b){
       b.addEventListener('click', function(){ A.mode = b.getAttribute('data-mode'); render(); });
+    });
+    document.querySelectorAll('.fc-man-add').forEach(function(b){
+      b.addEventListener('click', function(){
+        var w = b.parentNode, key = w.querySelector('.fc-man-sel').value, n = parseInt(w.querySelector('.fc-man-n').value, 10);
+        if(!key || !(n > 0)) return;
+        var m = fcManualGet(); m[key] = (parseInt(m[key], 10) || 0) + n; fcManualSet(m); render();
+      });
+    });
+    document.querySelectorAll('.fc-man-del').forEach(function(b){
+      b.addEventListener('click', function(){ var m = fcManualGet(); delete m[b.getAttribute('data-key')]; fcManualSet(m); render(); });
     });
     document.querySelectorAll('.fc-seg button').forEach(function(b){
       b.addEventListener('click', function(){
@@ -14085,6 +14131,12 @@ if ("serviceWorker" in navigator) {
         renderPagoNamesDatalist();
         render();
       }, function(err){ notifyLiveDataError('pagos pendientes', err); });
+
+      db.collection('fcManual').doc('pedido1').onSnapshot(function(d){
+        var data = d && d.exists ? d.data() : null;
+        state.fcManualCloud = (data && data.items && typeof data.items === 'object') ? data.items : {};
+        if(state.activeTab === 'IMPORTACIONES') render();
+      }, function(err){ console.error('fcManual onSnapshot error:', err); });
 
       db.collection('fairs').orderBy('createdAt','desc').onSnapshot(function(snap){
         noteLive('fairs', snap);
