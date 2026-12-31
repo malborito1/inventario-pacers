@@ -6022,6 +6022,11 @@ if ("serviceWorker" in navigator) {
     state.db.collection('fcManual').doc('pedido1').set({items: m, updatedAt: firebase.firestore.FieldValue.serverTimestamp(), user: state.userName || ''})
       .catch(function(err){ console.error(err); showStatus('No se pudo guardar lo que agregaste a mano. Revisa tu conexión e inténtalo de nuevo.', true); });
   }
+  function fcSibCost(cm, key, catalogCpu){
+    var cat = (key || '').split('|')[0], pres = (key || '').split('|')[1], sum = 0, n = 0;
+    (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(!pr || fcNorm(p.category) !== cat || pr !== pres) return; var c = cm[p.id]; if(c && c.uio > 0){ sum += c.uio; n++; } });
+    return n ? sum / n : (catalogCpu || 0);
+  }
   function fcSmxName(q){ return (q.category === 'HCF' ? 'HCF' : (q.category === 'ENDURANCE' ? 'Endurance' : q.category)) + ' ' + q.flavor + (fcNorm(q.presentation) === '30 servings' ? ' · funda 30' : ' · sachets'); }
   function fcSmxCtx(today, S){
     var dem = fcSmxDemand();
@@ -6057,7 +6062,7 @@ if ("serviceWorker" in navigator) {
     var firstBad = P1.cal.filter(function(c){ return !c.ok; })[0], lastOk = okN ? P1.cal[okN - 1].date : null;
     var allBoxes = P1.tot.cartons + P1.othTot.boxes, allCost = P1.tot.cost + P1.othTot.cost, manN = 0;
     (function(){ var mm = fcManualGet(), cm0 = fcCostMap(), idk = {}; (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(pr) idk[fcKey(p.category, pr, p.flavor)] = p.id; });
-      (B && B.products || []).forEach(function(p){ var n = parseInt(mm[p.key], 10); if(n > 0){ manN += n; allBoxes += n; var c = cm0[idk[p.key]]; allCost += n * p.upc * (c ? (c.uio || 0) : 0); } }); })();
+      (B && B.products || []).forEach(function(p){ var n = parseInt(mm[p.key], 10); if(n > 0){ manN += n; allBoxes += n; var c = cm0[idk[p.key]]; var cu = c ? (c.uio || 0) : 0; if(!(cu > 0)) cu = fcSibCost(cm0, p.key, 0); allCost += n * p.upc * cu; } }); })();
     var c1 = '<div class="fc-card' + (firstBad ? ' warn' : '') + '"><small>Tu stock de Supermaxi alcanza</small><b>' + okN + (okN === 1 ? ' pedido' : ' pedidos') + '</b><span>' + (lastOk ? 'hasta el ' + fcFmtD(lastOk) : 'ya no alcanza ni para el próximo') + (firstBad ? ' · el ' + fcFmtD(firstBad.date) + ' no lo puedes cumplir' : '') + '</span></div>';
     var c2 = '<div class="fc-card"><small>Si pides hoy, llega</small><b>~' + fcFmtD(P1.arrival) + '</b><span>en ' + lead + ' días · primer pedido que ya cubres: ' + fcFmtD(P1.cover[0]) + '</span></div>';
     var c3 = '<div class="fc-card fc-sug"><small>Pedido 1 completo (hoy)</small><b>' + allBoxes + ' cajas Tailwind</b><span>~' + esc(fm(allCost)) + ' · Supermaxi ' + P1.tot.cartons + ' + bodega ' + P1.othTot.boxes + (manN ? ' + a mano ' + manN : '') + '</span></div>';
@@ -6080,7 +6085,7 @@ if ("serviceWorker" in navigator) {
       var manTot = {boxes: 0, cost: 0};
       if(pl.k === 0) Object.keys(manual).forEach(function(key){
         var n = parseInt(manual[key], 10), pp = byKey[key]; if(!(n > 0) || !pp) return;
-        var c = cmM[idByKeyM[key]], cpu = c ? (c.uio || 0) : 0;
+        var c = cmM[idByKeyM[key]], cpu = c ? (c.uio || 0) : 0; if(!(cpu > 0)) cpu = fcSibCost(cmM, key, 0);
         ln(key, pp).man = {boxes: n, cost: n * pp.upc * cpu, noCost: !(cpu > 0)}; manTot.boxes += n; manTot.cost += n * pp.upc * cpu;
       });
       var arr = order.map(function(k){ return lines[k]; }).sort(function(a, b2){ return fcInvCmp(a.p, b2.p); });
