@@ -5653,11 +5653,11 @@ if ("serviceWorker" in navigator) {
     try{ smxCtx = fcSmxCtx(today, S); }catch(e){ if(window.console) console.error(e); }
     if(smxCtx){          // lo de bodega general de cada Pedido (1, 2, 3) entra como "llega" en las barras
       var prodByKey = {}; products.forEach(function(p){ prodByKey[p.key] = p; });
-      smxCtx.plan.forEach(function(pl){ Object.keys(pl.oth).forEach(function(key){ var x = pl.oth[key], pp = prodByKey[key]; if(pp) pp.known.push({date: pl.arrival, units: x.units, imp: 'Pedido ' + (pl.k + 1), planned: true}); }); });
+      smxCtx.plan.forEach(function(pl){ Object.keys(pl.oth).forEach(function(key){ var x = pl.oth[key], pp = prodByKey[key]; if(pp) pp.known.push({date: pl.arrival, units: x.units, boxes: x.boxes, imp: 'Pedido ' + (pl.k + 1), planned: true}); }); });
     }
     if(smxCtx){
       var manI = fcManualGet(), prodByKey2 = {}; products.forEach(function(p){ prodByKey2[p.key] = p; });
-      Object.keys(manI).forEach(function(key){ var n = parseInt(manI[key], 10), pp = prodByKey2[key]; if(pp && n > 0) pp.known.push({date: smxCtx.plan[0].arrival, units: n * pp.upc, imp: 'A mano', planned: true}); });
+      Object.keys(manI).forEach(function(key){ var n = parseInt(manI[key], 10), pp = prodByKey2[key]; if(pp && n > 0) pp.known.push({date: smxCtx.plan[0].arrival, units: n * pp.upc, boxes: n, imp: 'A mano', planned: true}); });
     }
     var base = FCE.plan(products, fcOpts(today, S, []));
     var ideal = base.ideal;
@@ -5850,7 +5850,7 @@ if ("serviceWorker" in navigator) {
         if(l && g.date < chartEnd) chips += '<div class="fc-chip' + (g.fixed ? '' : ' sug') + '" style="left:' + pct(g.date) + '%" title="Pedir ' + l.boxes + ' cajas">+' + l.boxes + '</div>';
       });
       it.p.known.forEach(function(a){
-        if(a.planned && a.date < chartEnd) chips += '<div class="fc-chip plan" style="left:' + pct(a.date) + '%" title="' + esc(a.imp) + ': llegan ' + Math.round(a.units / it.p.upc) + ' cajas">+' + Math.round(a.units / it.p.upc) + '</div>';
+        if(a.planned && a.date < chartEnd) chips += '<div class="fc-chip plan" style="left:' + pct(a.date) + '%" title="' + esc(a.imp) + ': llegan ' + (a.boxes != null ? a.boxes : Math.round(a.units / it.p.upc)) + ' cajas">+' + (a.boxes != null ? a.boxes : Math.round(a.units / it.p.upc)) + '</div>';
       });
       var ro = it.runout ? 'se acaba ' + fcFmtD(it.runout) : 'dura más de 5 años';
       body += '<div class="fc-row fc-pick' + (S.sel === it.p.key ? ' sel' : '') + '" data-key="' + esc(it.p.key) + '" title="' + esc(ro) + '"><div class="fc-name' + (it.p.est ? ' est' : '') + '">' + fcPh(it.p) + esc(fcName(it.p)) + (it.p.est ? ' ~' : '') + '</div><div class="fc-track">' + segs + chips + '</div></div>';
@@ -5962,7 +5962,7 @@ if ("serviceWorker" in navigator) {
   }
   // Plan de importaciones guiado por Supermaxi. Pedido 1 = hoy; los siguientes se piden para que lleguen justo
   // cuando se acaba lo que cubrio el anterior. En cada uno se agrega lo de la bodega general que no alcanza 6 meses.
-  function fcSmxOthers(today, S, arrival, months, extra, Bb, cm0){
+  function fcSmxOthers(today, S, arrival, months, extra, Bb, cm0, orderDate){
     var o = fcOpts(today, S, []), B = Bb || fcBuild(today), cm = cm0 || fcCostMap(), idByKey = {};
     (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(pr) idByKey[fcKey(p.category, pr, p.flavor)] = p.id; });
     var ai = Math.max(0, FCE.dayIdx(today, arrival)), end = FCE.addMonths(arrival, months), out = {};
@@ -5972,7 +5972,7 @@ if ("serviceWorker" in navigator) {
       var ser = FCE.simulate(p, o, kn, ai + 2), sa = ser[Math.min(ai, ser.length - 1)];
       var dem = 0; for(var d = new Date(arrival); d < end; d = FCE.addDays(d, 1)) dem += FCE.dailyRate(p, d, o);
       var need = dem - sa; if(!(need > 0)) return;
-      var upc = (p.pres === '30 servings' && arrival >= o.newUpc30Date) ? o.newUpc30 : p.upc;
+      var upc = (p.pres === '30 servings' && (orderDate || arrival) >= o.newUpc30Date) ? o.newUpc30 : p.upc;   // igual que el motor: la caja de 8 aplica segun la fecha en que PIDES
       var boxes = Math.ceil(need / upc - 1e-9), c = cm[idByKey[p.key]], cpu = c ? (c.uio || 0) : 0;
       out[p.key] = {p: p, stock: p.stock, atArr: sa, boxes: boxes, upc: upc, units: boxes * upc, cost: boxes * upc * cpu, noCost: !(cpu > 0)};
     });
@@ -5999,7 +5999,7 @@ if ("serviceWorker" in navigator) {
       cats.forEach(function(q){
         var per = dem.per[q.id] || 0, upb = q.unitsPerBox || 1, ln = LN[q.id];
         var left = Math.max(0, stock[q.id]), needCj = Math.max(0, N * per - left), needU = needCj * upb;
-        var upcM = ln ? ln.upc : upb;
+        var upcM = ln ? ((fcNorm(q.presentation) === '30 servings' && orderDate >= o.newUpc30Date) ? o.newUpc30 : ln.upc) : upb;
         var cartons = needU > 1e-6 ? Math.ceil(needU / upcM - 1e-9) : 0, units = cartons * upcM;
         var cpu = (ln && ln.cost > 0) ? ln.cost : (parseFloat(q.costPerUnit) || 0), cost = units * cpu;
         var nowCj = (parseFloat(q.stock) || 0) / upb;
@@ -6007,7 +6007,7 @@ if ("serviceWorker" in navigator) {
         tot.cartons += cartons; tot.units += units; tot.cost += cost;
         stock[q.id] = left + units / upb - N * per;
       });
-      var oth = fcSmxOthers(today, S, arrival, 6, extra, Bb, cmB), othTot = {boxes: 0, cost: 0};
+      var oth = fcSmxOthers(today, S, arrival, 6, extra, Bb, cmB, orderDate), othTot = {boxes: 0, cost: 0};
       if(k === 0 && bodExtra) Object.keys(bodExtra).forEach(function(key){       // cajas de bodega que Daniel agrego (cuentan como bodega)
         var n = parseInt(bodExtra[key], 10), pp = Bb.products.filter(function(x){ return x.key === key; })[0]; if(!(n > 0) || !pp) return;
         var c = cmB[idByKeyB[key]], cpu = c ? (c.uio || 0) : 0; if(!(cpu > 0)) cpu = fcSibCost(cmB, key, 0);
