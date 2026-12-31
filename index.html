@@ -1861,7 +1861,7 @@ if ("serviceWorker" in navigator) {
   .fc-of{padding:6px 12px 9px; font-size:11.5px; color:var(--text-muted);}
   .fc-foot{font-size:11.5px; color:var(--text-muted); margin:12px 2px 0;}
   .fc-tag{display:inline-block; font-size:11px; font-weight:600; padding:0 7px; border-radius:999px; margin:2px 4px 0 0; border:1px solid var(--border); color:var(--text-muted);}
-    .fc-tag.man{background:var(--surface); border-color:var(--text-muted); color:var(--text);} .fc-man-del{cursor:pointer; margin-left:3px; text-decoration:none;}
+    .fc-tag.man{background:var(--surface); border-color:var(--text-muted); color:var(--text);} .fc-bod-del,.fc-man-del{cursor:pointer; margin-left:3px; text-decoration:none;}
   .fc-man{padding:2px 12px 10px; font-size:12px; color:var(--text-muted);} .fc-man select{max-width:210px; font-size:12px; padding:2px 4px;} .fc-man input{width:52px; font-size:12px; padding:2px 4px;} .fc-man button{font-size:12px; padding:2px 10px; cursor:pointer;}
   .fc-tag.smx{background:var(--fc-sug-tint); border-color:var(--fc-sug); color:var(--fc-sug);} .fc-tag.bod{background:var(--imports-tint); color:var(--imports-color);}
   @media (min-width:760px){ .fc-ob.two{column-count:2; column-gap:28px;} .fc-ob.two .fc-pl{break-inside:avoid;} }
@@ -5871,7 +5871,7 @@ if ("serviceWorker" in navigator) {
         var chips2 = '';
         sPlan.forEach(function(pl){ pl.rows.forEach(function(r){ if(r.q.id === q.id && r.cartons > 0 && pl.arrival < chartEnd) chips2 += '<div class="fc-chip" style="left:' + pct(pl.arrival) + '%" title="Pedido ' + (pl.k + 1) + ': llegan ' + r.cartons + ' cajas Tailwind (' + (Math.round(r.cajasSmx * 10) / 10) + ' cajas de Supermaxi)">+' + r.cartons + '</div>'; }); });
         var lk = smxCtx.LN[q.id], pp = lk ? byK[lk.key] : null;
-        body += '<div class="fc-row" title="La barra termina donde acaba lo que cubren tus 3 pedidos"><div class="fc-name">' + (pp ? fcPh(pp) : '') + esc(fcSmxName(q)) + '</div><div class="fc-track">' + segs2 + chips2 + '</div></div>';
+        body += '<div class="fc-row" title="Stock de Supermaxi (en cajas de Supermaxi) con los pedidos de importación planeados"><div class="fc-name">' + (pp ? fcPh(pp) : '') + esc(fcSmxName(q)) + '</div><div class="fc-track">' + segs2 + chips2 + '</div></div>';
       });
     }
     var beyond = '';
@@ -5962,8 +5962,8 @@ if ("serviceWorker" in navigator) {
   }
   // Plan de importaciones guiado por Supermaxi. Pedido 1 = hoy; los siguientes se piden para que lleguen justo
   // cuando se acaba lo que cubrio el anterior. En cada uno se agrega lo de la bodega general que no alcanza 6 meses.
-  function fcSmxOthers(today, S, arrival, months, extra){
-    var o = fcOpts(today, S, []), B = fcBuild(today), cm = fcCostMap(), idByKey = {};
+  function fcSmxOthers(today, S, arrival, months, extra, Bb, cm0){
+    var o = fcOpts(today, S, []), B = Bb || fcBuild(today), cm = cm0 || fcCostMap(), idByKey = {};
     (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(pr) idByKey[fcKey(p.category, pr, p.flavor)] = p.id; });
     var ai = Math.max(0, FCE.dayIdx(today, arrival)), end = FCE.addMonths(arrival, months), out = {};
     B.products.forEach(function(p){
@@ -5978,13 +5978,16 @@ if ("serviceWorker" in navigator) {
     });
     return out;
   }
-  function fcSmxPlan(today, S, o, lead, N, maxP, dem, LN){
+  function fcSmxPlan(today, S, o, lead, N, maxP, dem, LN, bodExtra){
+    var Bb = fcBuild(today), cmB = fcCostMap(), horizon = FCE.addMonths(today, 21), idByKeyB = {};
+    (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(pr) idByKeyB[fcKey(p.category, pr, p.flavor)] = p.id; });
     var cats = state.supermaxiProducts || [], stock = {};
     cats.forEach(function(q){ stock[q.id] = (parseFloat(q.stock) || 0) / (q.unitsPerBox || 1); });
     var act = cats.filter(function(q){ return dem.per[q.id] > 0; });
     var d = new Date(dem.last); while(d <= today){ d = FCE.addDays(d, FC_SMX_EVERY); }
     var arrival = FCE.addDays(today, lead), orderDate = new Date(today), extra = {}, plan = [];
     for(var k = 0; k < maxP; k++){
+      if(k > 0 && orderDate > horizon) break;
       var ready = FCE.addDays(arrival, FC_SMX_READY), cal = [];
       while(d < ready){
         var ok = true; act.forEach(function(q){ if(stock[q.id] + 1e-9 < dem.per[q.id]) ok = false; });
@@ -6004,7 +6007,13 @@ if ("serviceWorker" in navigator) {
         tot.cartons += cartons; tot.units += units; tot.cost += cost;
         stock[q.id] = left + units / upb - N * per;
       });
-      var oth = fcSmxOthers(today, S, arrival, 6, extra), othTot = {boxes: 0, cost: 0};
+      var oth = fcSmxOthers(today, S, arrival, 6, extra, Bb, cmB), othTot = {boxes: 0, cost: 0};
+      if(k === 0 && bodExtra) Object.keys(bodExtra).forEach(function(key){       // cajas de bodega que Daniel agrego (cuentan como bodega)
+        var n = parseInt(bodExtra[key], 10), pp = Bb.products.filter(function(x){ return x.key === key; })[0]; if(!(n > 0) || !pp) return;
+        var c = cmB[idByKeyB[key]], cpu = c ? (c.uio || 0) : 0; if(!(cpu > 0)) cpu = fcSibCost(cmB, key, 0);
+        var cur = oth[key] || {p: pp, stock: pp.stock, atArr: 0, boxes: 0, upc: pp.upc, units: 0, cost: 0, noCost: false};
+        cur.boxes += n; cur.units += n * pp.upc; cur.cost += n * pp.upc * cpu; cur.extraBod = (cur.extraBod || 0) + n; oth[key] = cur;
+      });
       Object.keys(oth).forEach(function(key){
         var x = oth[key]; othTot.boxes += x.boxes; othTot.cost += x.cost;
         (extra[key] = extra[key] || []).push({date: arrival, units: x.units});
@@ -6016,10 +6025,12 @@ if ("serviceWorker" in navigator) {
   }
   // Cajas que Daniel agrega a mano al Pedido 1 (ej: Green Apple, que es edicion limitada y no se calcula sola). Se guarda en este navegador.
   function fcManualGet(){ return state.fcManualCloud || {}; }
+  function fcBodegaGet(){ return state.fcBodegaCloud || {}; }
+  function fcBodegaSet(b){ state.fcBodegaCloud = b; fcManualSet(fcManualGet()); }
   function fcManualSet(m){
     state.fcManualCloud = m;
     if(!state.db){ return; }
-    state.db.collection('fcManual').doc('pedido1').set({items: m, updatedAt: firebase.firestore.FieldValue.serverTimestamp(), user: state.userName || ''})
+    state.db.collection('fcManual').doc('pedido1').set({items: m, bodega: fcBodegaGet(), updatedAt: firebase.firestore.FieldValue.serverTimestamp(), user: state.userName || ''})
       .catch(function(err){ console.error(err); showStatus('No se pudo guardar lo que agregaste a mano. Revisa tu conexión e inténtalo de nuevo.', true); });
   }
   function fcSibCost(cm, key, catalogCpu){
@@ -6032,7 +6043,7 @@ if ("serviceWorker" in navigator) {
     var dem = fcSmxDemand();
     if(!dem || !(state.supermaxiProducts || []).length) return null;
     var o = fcOpts(today, S, []), LN = fcSmxLines(), N = S.smxN || 6, lead = S.smxLead || 52;
-    return {dem: dem, LN: LN, N: N, lead: lead, o: o, plan: fcSmxPlan(today, S, o, lead, N, 3, dem, LN)};
+    return {dem: dem, LN: LN, N: N, lead: lead, o: o, plan: fcSmxPlan(today, S, o, lead, N, 8, dem, LN, fcBodegaGet())};
   }
   // Stock diario (en cajas de Supermaxi) de cada producto: pedidos cada 14 dias y llegadas de las importaciones del plan.
   function fcSmxSeries(ctx, today, days){
@@ -6077,7 +6088,7 @@ if ("serviceWorker" in navigator) {
     var byKey = {}; (B && B.products || []).forEach(function(p){ byKey[p.key] = p; });
     var manual = fcManualGet(), cmM = fcCostMap(), idByKeyM = {};
     (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(pr) idByKeyM[fcKey(p.category, pr, p.flavor)] = p.id; });
-    var cards = plan.map(function(pl){
+    var cards = plan.slice(0, 3).map(function(pl){
       var lines = {}, order = [];
       function ln(key, p){ if(!lines[key]){ lines[key] = {p: p, smx: null, bod: null}; order.push(key); } return lines[key]; }
       pl.rows.forEach(function(r){ if(r.cartons > 0){ var p = byKey[r.key]; ln(r.key || ('q' + r.q.id), p || {key: r.key, l: r.q.category, n: smxName(r.q), flavor: r.q.flavor, pres: r.q.presentation}).smx = r; } });
@@ -6092,7 +6103,7 @@ if ("serviceWorker" in navigator) {
       var html = arr.map(function(x){
         var tot = (x.smx ? x.smx.cartons : 0) + (x.bod ? x.bod.boxes : 0) + (x.man ? x.man.boxes : 0), parts = [];
         if(x.smx) parts.push('<span class="fc-tag smx">🏬 Supermaxi: ' + x.smx.cartons + ' (= ' + nf(x.smx.cajasSmx) + ' cajas de Supermaxi)</span>');
-        if(x.bod) parts.push('<span class="fc-tag bod">📦 Bodega: ' + x.bod.boxes + '</span>');
+        if(x.bod) parts.push('<span class="fc-tag bod">📦 Bodega: ' + x.bod.boxes + (x.bod.extraBod ? ' <a class="fc-bod-del" data-key="' + esc(x.p.key) + '" title="Quitar las ' + x.bod.extraBod + ' que agregaste">✕</a>' : '') + '</span>');
         if(x.man) parts.push('<span class="fc-tag man">✋ A mano: ' + x.man.boxes + ' <a class="fc-man-del" data-key="' + esc(x.p.key) + '" title="Quitar">✕</a></span>');
         var nm = x.p.pres ? fcName(x.p) : esc(x.p.n);
         return '<div class="fc-pl"><span>' + (x.p.pres ? fcPh(x.p) + esc(nm) + ' <small>' + esc(x.p.l) + '</small>' : esc(nm)) + '<br>' + parts.join(' ') + '</span><b>' + tot + ' caja' + (tot > 1 ? 's' : '') + '</b></div>';
@@ -6102,18 +6113,18 @@ if ("serviceWorker" in navigator) {
       var manUi = '';
       if(pl.k === 0){
         var opts2 = (B && B.products || []).slice().sort(fcInvCmp).map(function(p){ return '<option value="' + esc(p.key) + '">' + esc(p.l + ' ' + fcName(p)) + '</option>'; }).join('');
-        manUi = '<div class="fc-man">➕ Agregar a mano: <select class="fc-man-sel">' + opts2 + '</select> <input type="number" class="fc-man-n" min="1" value="1"> cajas <button type="button" class="fc-man-add">Agregar</button></div>';
+        manUi = '<div class="fc-man">➕ Agregar a mano: <select class="fc-man-sel">' + opts2 + '</select> <input type="number" class="fc-man-n" min="1" value="1"> cajas <select class="fc-man-type"><option value="man">a mano</option><option value="bod">como bodega</option></select> <button type="button" class="fc-man-add">Agregar</button></div>';
       }
       return '<div class="fc-order"><div class="fc-oh"><b>📌 Pedido ' + (pl.k + 1) + '</b><span>' + when + ' · llega ~' + fcFmtD(pl.arrival) + '</span><em>' + tb + ' cajas · ' + esc(fm(tc)) + '</em></div>'
         + '<div class="fc-ob two">' + (html || '<div class="fc-pl"><span>Nada que pedir</span></div>') + '</div>'
         + '<div class="fc-of">🏬 Supermaxi: ' + pl.tot.cartons + ' cajas (' + esc(fm(pl.tot.cost)) + '), cubre los pedidos del ' + fcFmtD(pl.cover[0]) + ' al ' + fcFmtD(pl.cover[pl.cover.length - 1]) + '. 📦 Bodega general: ' + pl.othTot.boxes + ' cajas (' + esc(fm(pl.othTot.cost)) + '), te dura 6 meses desde que llegue.' + (manTot.boxes ? ' ✋ A mano: ' + manTot.boxes + ' cajas (' + esc(fm(manTot.cost)) + ').' : '') + '</div>' + manUi + '</div>';
     }).join('');
     var cmp = [4, 6, 8].map(function(n){
-      var Pn = fcSmxPlan(today, S, o, lead, n, 1, dem, LN)[0];
+      var Pn = fcSmxPlan(today, S, o, lead, n, 1, dem, LN, fcBodegaGet())[0];
       return '<tr' + (n === N ? ' class="smx-pg"' : '') + '><td class="nm">' + n + ' pedidos (' + (n * 2) + ' semanas)</td><td class="n">' + (Pn.tot.cartons + Pn.othTot.boxes) + '</td><td class="n">' + esc(fm(Pn.tot.cost + Pn.othTot.cost)) + '</td><td class="n">' + fcFmtD(Pn.cover[n - 1]) + '</td><td class="n">' + (Math.round(365 / (n * FC_SMX_EVERY) * 10) / 10).toLocaleString('es-EC') + '</td></tr>';
     }).join('');
     var cmpT = '<h3 class="fc-h3" style="margin-top:16px;">¿Cuántos pedidos conviene cubrir?</h3><div class="rt-wrap"><table class="rt-table smx-table"><thead><tr><th>Cubrir</th><th class="n">Cajas (todo)</th><th class="n">Costo aprox. (todo)</th><th class="n">Te alcanza hasta</th><th class="n">Importaciones al año</th></tr></thead><tbody>' + cmp + '</tbody></table></div>';
-    var foot = '<p class="fc-foot">Cada pedido de Supermaxi = el promedio de sus 2 últimos pedidos, cada 14 días. Un pedido se cumple solo si hay stock de todos los productos; si no, no lo cuentas y lo que sobra queda para el siguiente. Cajas de Supermaxi: 90 sobres Endurance, 60 HCF, 12 fundas. Cajas de Tailwind: 150 sobres Endurance, 100 HCF, 12 fundas. Cada pedido siguiente se pide para que llegue cuando se acaba lo que cubrió el anterior. Costo aprox. = costo por unidad de tu última importación con flete, aduana e impuestos. Es una guía: no cambia nada en tus datos.</p>';
+    var foot = '<p class="fc-foot">Cada pedido de Supermaxi = el promedio de sus 2 últimos pedidos, cada 14 días. Un pedido se cumple solo si hay stock de todos los productos; si no, no lo cuentas y lo que sobra queda para el siguiente. Cajas de Supermaxi: 90 sobres Endurance, 60 HCF, 12 fundas. Cajas de Tailwind: 150 sobres Endurance, 100 HCF, 12 fundas. Cada pedido siguiente se pide para que llegue cuando se acaba lo que cubrió el anterior (las tarjetas muestran los 3 primeros; las barras siguen más allá, suponiendo que Supermaxi mantiene su ritmo). Costo aprox. = costo por unidad de tu última importación con flete, aduana e impuestos. Es una guía: no cambia nada en tus datos.</p>';
     return '<div class="fc-bar" style="margin-top:22px;"><h2>🏬 Qué pedir (con Supermaxi)</h2><span>cada pedido junta Supermaxi y tu bodega general</span></div>'
       + '<div class="fc-cards">' + c1 + c2 + c3 + '</div>' + ctl + calNote + tblS + '<h3 class="fc-h3">Qué pedir</h3><div class="fc-orders one">' + cards + '</div>' + cmpT + foot;
   }
@@ -6150,8 +6161,13 @@ if ("serviceWorker" in navigator) {
       b.addEventListener('click', function(){
         var w = b.parentNode, key = w.querySelector('.fc-man-sel').value, n = parseInt(w.querySelector('.fc-man-n').value, 10);
         if(!key || !(n > 0)) return;
+        var ty = w.querySelector('.fc-man-type');
+        if(ty && ty.value === 'bod'){ var bb = Object.assign({}, fcBodegaGet()); bb[key] = (parseInt(bb[key], 10) || 0) + n; fcBodegaSet(bb); render(); return; }
         var m = fcManualGet(); m[key] = (parseInt(m[key], 10) || 0) + n; fcManualSet(m); render();
       });
+    });
+    document.querySelectorAll('.fc-bod-del').forEach(function(b){
+      b.addEventListener('click', function(){ var bb = Object.assign({}, fcBodegaGet()); delete bb[b.getAttribute('data-key')]; fcBodegaSet(bb); render(); });
     });
     document.querySelectorAll('.fc-man-del').forEach(function(b){
       b.addEventListener('click', function(){ var m = fcManualGet(); delete m[b.getAttribute('data-key')]; fcManualSet(m); render(); });
@@ -14140,6 +14156,7 @@ if ("serviceWorker" in navigator) {
       db.collection('fcManual').doc('pedido1').onSnapshot(function(d){
         var data = d && d.exists ? d.data() : null;
         state.fcManualCloud = (data && data.items && typeof data.items === 'object') ? data.items : {};
+        state.fcBodegaCloud = (data && data.bodega && typeof data.bodega === 'object') ? data.bodega : {};
         if(state.activeTab === 'IMPORTACIONES') render();
       }, function(err){ console.error('fcManual onSnapshot error:', err); });
 
