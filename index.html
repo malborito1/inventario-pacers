@@ -1860,6 +1860,8 @@ if ("serviceWorker" in navigator) {
   .fc-pl>span:first-child{flex:1;} .fc-pl small{color:var(--text-muted); font-size:10.5px;} .fc-pl b{flex:0 0 58px; text-align:right;}
   .fc-of{padding:6px 12px 9px; font-size:11.5px; color:var(--text-muted);}
   .fc-foot{font-size:11.5px; color:var(--text-muted); margin:12px 2px 0;}
+  .fc-tag{display:inline-block; font-size:11px; font-weight:600; padding:0 7px; border-radius:999px; margin:2px 4px 0 0; border:1px solid var(--border); color:var(--text-muted);}
+  .fc-tag.smx{background:var(--fc-sug-tint); border-color:var(--fc-sug); color:var(--fc-sug);} .fc-tag.bod{background:var(--imports-tint); color:var(--imports-color);}
   @media (min-width:760px){ .fc-ob.two{column-count:2; column-gap:28px;} .fc-ob.two .fc-pl{break-inside:avoid;} }
   @media (max-width:760px){ .fc-cards{grid-template-columns:1fr;} }
   .imp-cellr{display:flex; align-items:center; gap:4px; flex:0 0 auto;}
@@ -5645,6 +5647,12 @@ if ("serviceWorker" in navigator) {
   function fcHtml(){
     var today = fcToday(), S = fcState(), B = fcBuild(today), products = B.products;
     if(!products.length) return '<div class="imp-empty">Todavía no hay productos con stock o ventas para proyectar.</div>';
+    var smxCtx = null;
+    try{ smxCtx = fcSmxCtx(today, S); }catch(e){ if(window.console) console.error(e); }
+    if(smxCtx){          // lo de bodega general de cada Pedido (1, 2, 3) entra como "llega" en las barras
+      var prodByKey = {}; products.forEach(function(p){ prodByKey[p.key] = p; });
+      smxCtx.plan.forEach(function(pl){ Object.keys(pl.oth).forEach(function(key){ var x = pl.oth[key], pp = prodByKey[key]; if(pp) pp.known.push({date: pl.arrival, units: x.units, imp: 'Pedido ' + (pl.k + 1), planned: true}); }); });
+    }
     var base = FCE.plan(products, fcOpts(today, S, []));
     var ideal = base.ideal;
     // opciones para el primer pedido: lo ideal, y los dos meses siguientes (primera semana)
@@ -5672,7 +5680,7 @@ if ("serviceWorker" in navigator) {
       else if(S.opt == null && ideal < new Date(2027, 0, 1)){ for(var oi = 1; oi < opts.length; oi++){ if(opts[oi].d >= new Date(2027, 0, 1)){ optIdx = oi; break; } } }
     }
     var fixed = [];
-    if(opts.length){ for(var k = 0; k < S.n; k++){ var fd = new Date(opts[optIdx].d.getFullYear(), opts[optIdx].d.getMonth() + Math.round(k * 12 / S.n), opts[optIdx].d.getDate()); fixed.push(fd); } }
+    if(opts.length && !smxCtx){ for(var k = 0; k < S.n; k++){ var fd = new Date(opts[optIdx].d.getFullYear(), opts[optIdx].d.getMonth() + Math.round(k * 12 / S.n), opts[optIdx].d.getDate()); fixed.push(fd); } }
     var o = fcOpts(today, S, fixed), r = FCE.plan(products, o);
     var shown = r.groups.filter(function(g){ return g.totalBoxes > 0; });
     var fixedG = shown.filter(function(g){ return g.fixed; }), autoG = shown.filter(function(g){ return g.auto; });
@@ -5693,6 +5701,10 @@ if ("serviceWorker" in navigator) {
       c1 = '<div class="fc-card"><small>Tu pedido</small><b>' + (pl.length ? 'Ya planeado' : 'Nada por pedir ahora') + '</b><span>' + (pl.length ? esc(pl[0].name) + ' · llega ~' + fcFmtD(pl[0].date) : 'Lo que tienes y lo que viene alcanza por ahora') + '</span></div>';
     }
     var c2 = '<div class="fc-card"><small>Se acaba primero</small><b>' + (firstOut ? esc(fcName(firstOut.p)) : '-') + '</b><span>' + (firstOut ? 'hacia el ' + fcFmtD(firstOut.runout) + ' (con lo que ya viene)' : 'nada en los próximos 5 años') + '</span></div>';
+    if(smxCtx){
+      var sp1 = smxCtx.plan[0], sB = sp1.tot.cartons + sp1.othTot.boxes;
+      c1 = '<div class="fc-card"><small>Pedido 1 (con Supermaxi)</small><b>pedir hoy</b><span>' + sB + ' cajas · llega ~' + fcFmtD(sp1.arrival) + ' · el detalle está abajo</span></div>';
+    }
     var a1 = autoG[0], c3;
     if(a1){
       var dd1 = daysTo(a1.date), urgent = dd1 <= 45;
@@ -5747,7 +5759,7 @@ if ("serviceWorker" in navigator) {
     }
     var ctl = '<div class="fc-controls">'
       + seg('Ventas el próximo año', 'growth', [[0, 'igual'], [0.1, '+10%'], [0.2, '+20%'], [0.3, '+30%']]);
-    if(opts.length){
+    if(opts.length && !smxCtx){
       ctl += '<div class="fc-ctl"><label>Primer pedido en</label><div class="fc-seg">' + opts.map(function(op, i){ return '<button type="button" data-k="opt" data-v="' + i + '" class="' + (i === optIdx ? 'on' : '') + '">' + esc(op.label) + '</button>'; }).join('') + '</div></div>'
         + seg('Pedidos al año', 'n', [[1, '1'], [2, '2'], [3, '3']]);
     }
@@ -5785,6 +5797,11 @@ if ("serviceWorker" in navigator) {
       if(g.arrival < chartEnd){ lines += '<div class="fc-vline arr" style="left:' + pct(g.arrival) + '%"></div>'; headsList.push({d: g.arrival, cls: 'arr', html: '🚢<small>llega ' + fcFmtD(g.arrival) + '</small>', title: 'Llega a tu bodega'}); }
     });
     B.transit.concat(B.planned).forEach(function(t){ if(t.date < chartEnd) lines += '<div class="fc-vline arr" style="left:' + pct(t.date) + '%"></div>'; });
+    if(smxCtx) smxCtx.plan.forEach(function(pl){
+      headsList.push({d: pl.orderDate, cls: 'ord', html: '📌 Pedido ' + (pl.k + 1) + '<small>' + fcFmtD(pl.orderDate) + '</small>', title: 'Fecha para hacer el pedido ' + (pl.k + 1)});
+      lines += '<div class="fc-vline" style="left:' + pct(pl.orderDate) + '%"></div>';
+      if(pl.arrival < chartEnd){ lines += '<div class="fc-vline arr" style="left:' + pct(pl.arrival) + '%"></div>'; headsList.push({d: pl.arrival, cls: 'arr', html: '🚢<small>llega ' + fcFmtD(pl.arrival) + '</small>', title: 'Llega a tu bodega'}); }
+    });
     var seenHead = {};
     headsList = headsList.filter(function(h){
       if(h.d < chartStart || h.d >= chartEnd) return false;
@@ -5826,6 +5843,25 @@ if ("serviceWorker" in navigator) {
       var ro = it.runout ? 'se acaba ' + fcFmtD(it.runout) : 'dura más de 5 años';
       body += '<div class="fc-row fc-pick' + (S.sel === it.p.key ? ' sel' : '') + '" data-key="' + esc(it.p.key) + '" title="' + esc(ro) + '"><div class="fc-name' + (it.p.est ? ' est' : '') + '">' + fcPh(it.p) + esc(fcName(it.p)) + (it.p.est ? ' ~' : '') + '</div><div class="fc-track">' + segs + chips + '</div></div>';
     });
+    if(smxCtx){
+      var sSer = fcSmxSeries(smxCtx, today, daysChart), sPlan = smxCtx.plan, endC = sPlan[sPlan.length - 1].cover[sPlan[sPlan.length - 1].cover.length - 1], endIdxS = Math.min(daysChart, FCE.dayIdx(today, endC) + 1);
+      body += '<div class="fc-row fc-grp" style="background:var(--imports-tint);color:var(--imports-color)"><div class="fc-name">🏬 Supermaxi (solo sus cajas)</div><div class="fc-track"></div></div>';
+      var byK = {}; products.forEach(function(p){ byK[p.key] = p; });
+      (state.supermaxiProducts || []).forEach(function(q){
+        var per = smxCtx.dem.per[q.id] || 0; if(!(per > 0)) return;
+        var segs2 = '', cur2 = null;
+        function segH2(s2){ var a = pct(s2.from), b2 = pct(FCE.addDays(s2.to, 3)); return '<div class="fc-seg-' + s2.cls + '" style="left:' + a + '%;width:' + Math.max(0.2, b2 - a) + '%"></div>'; }
+        for(var d3 = 0; d3 <= endIdxS; d3 += 3){
+          var st = sSer[q.id][d3], cj = st / per, cls2 = cj < 1 - 1e-9 ? 'out' : cj < 2 ? 'red' : cj < 4 ? 'amb' : 'grn', day3 = FCE.addDays(today, d3);
+          if(cur2 && cur2.cls === cls2){ cur2.to = day3; } else { if(cur2) segs2 += segH2(cur2); cur2 = {cls: cls2, from: day3, to: day3}; }
+        }
+        if(cur2) segs2 += segH2(cur2);
+        var chips2 = '';
+        sPlan.forEach(function(pl){ pl.rows.forEach(function(r){ if(r.q.id === q.id && r.cartons > 0 && pl.arrival < chartEnd) chips2 += '<div class="fc-chip" style="left:' + pct(pl.arrival) + '%" title="Pedido ' + (pl.k + 1) + ': llegan ' + r.cartons + ' cajas Tailwind (' + (Math.round(r.cajasSmx * 10) / 10) + ' cajas de Supermaxi)">+' + r.cartons + '</div>'; }); });
+        var lk = smxCtx.LN[q.id], pp = lk ? byK[lk.key] : null;
+        body += '<div class="fc-row" title="La barra termina donde acaba lo que cubren tus 3 pedidos"><div class="fc-name">' + (pp ? fcPh(pp) : '') + esc(fcSmxName(q)) + '</div><div class="fc-track">' + segs2 + chips2 + '</div></div>';
+      });
+    }
     var beyond = '';
     var lastFixed = fixedG[fixedG.length - 1];
     if(lastFixed && lastFixed.coverEnd < chartEnd && !autoG.length) beyond = '<div class="fc-beyond" style="left:' + pct(lastFixed.coverEnd) + '%"><span>más allá del pedido</span></div>';
@@ -5861,8 +5897,8 @@ if ("serviceWorker" in navigator) {
     }).join('');
     var ordersH = shown.length ? '<h3 class="fc-h3">Qué pedir</h3><div class="fc-orders one">' + cardsG + '</div>' : '';
     var smxBlock = '';
-    try{ smxBlock = fcSmxBlockHtml(today, S); }catch(e){ if(window.console) console.error(e); }
-    return '<div class="fc-wrap">' + cards + ctl + notes + howto + detail + timeline + legend + rest + ordersH + smxBlock
+    try{ smxBlock = fcSmxBlockHtml(today, S, B, smxCtx); }catch(e){ if(window.console) console.error(e); }
+    return '<div class="fc-wrap">' + cards + ctl + notes + howto + detail + timeline + legend + rest + (smxBlock || ordersH)
       + '<p class="fc-foot">Se recalcula solo con tu stock, lo que viene en camino, tus importaciones planeadas (estado "Creada") y tus ventas. Es una guía: no cambia nada en tus datos.</p></div>';
   }
 
@@ -5902,111 +5938,143 @@ if ("serviceWorker" in navigator) {
           if(!((parseFloat(l.cajas) || 0) > 0) || !((parseFloat(l.unidadesPorCaja) || 0) > 0)) return;
           var gp = importFindGeneralProduct(l.linea, l.sabor, l.presentacion); if(!gp) return;
           if(smxKey(gp.category, gp.presentation, gp.flavor) !== qk) return;
-          if(t >= bestT){ bestT = t; best = {imp: imp, l: l}; }
+          if(t >= bestT){ bestT = t; best = {imp: imp, l: l, gp: gp}; }
         });
       });
       if(!best) return;
       var upc = parseFloat(best.l.unidadesPorCaja), cost = 0;
       try{ cost = smxLineCosts(best.imp)(best.l); }catch(e){}
-      out[q.id] = {upc: upc, fobUnit: (parseFloat(best.l.precioPorCaja) || 0) / upc, cost: cost, imp: best.imp.name || ''};
+      out[q.id] = {key: fcKey(best.gp.category, fcPres(best.gp.presentation), best.gp.flavor), upc: upc, fobUnit: (parseFloat(best.l.precioPorCaja) || 0) / upc, cost: cost, imp: best.imp.name || ''};
     });
     return out;
   }
-  function fcSmxCalc(today, o, lead, N, dem, LN){
-    var cats = state.supermaxiProducts || [];
-    var arrival = FCE.addDays(today, lead), ready = FCE.addDays(arrival, FC_SMX_READY);
-    var stock = {}; cats.forEach(function(q){ stock[q.id] = (parseFloat(q.stock) || 0) / (q.unitsPerBox || 1); });
-    var act = cats.filter(function(q){ return dem.per[q.id] > 0; });
-    var d = new Date(dem.last); while(d <= today){ d = FCE.addDays(d, FC_SMX_EVERY); }
-    var firstP = new Date(d), cal = [];
-    while(d < ready){
-      var falta = [], ok = true;
-      act.forEach(function(q){ if(stock[q.id] + 1e-9 < dem.per[q.id]){ ok = false; falta.push({q: q, n: Math.ceil((dem.per[q.id] - stock[q.id]) * 10) / 10}); } });
-      if(ok) act.forEach(function(q){ stock[q.id] -= dem.per[q.id]; });
-      cal.push({date: new Date(d), ok: ok, falta: falta});
-      d = FCE.addDays(d, FC_SMX_EVERY);
-    }
-    var cover = [], dd = new Date(d); for(var i = 0; i < N; i++){ cover.push(new Date(dd)); dd = FCE.addDays(dd, FC_SMX_EVERY); }
-    var rows = [], tot = {cartons: 0, units: 0, cost: 0, fob: 0};
-    cats.forEach(function(q){
-      var per = dem.per[q.id] || 0, upb = q.unitsPerBox || 1, ln = LN[q.id];
-      var left = Math.max(0, stock[q.id]), needCj = Math.max(0, N * per - left), needU = needCj * upb;
-      var upcM = ln ? ((fcNorm(q.presentation) === '30 servings' && today >= o.newUpc30Date) ? o.newUpc30 : ln.upc) : upb;
-      var cartons = needU > 1e-6 ? Math.ceil(needU / upcM - 1e-9) : 0, units = cartons * upcM;
-      var cpu = (ln && ln.cost > 0) ? ln.cost : (parseFloat(q.costPerUnit) || 0), cost = units * cpu, fob = ln ? units * ln.fobUnit : 0;
-      var nowCj = (parseFloat(q.stock) || 0) / upb;
-      rows.push({q: q, per: per, nowCj: nowCj, lastsNow: per > 0 ? Math.floor(nowCj / per + 1e-9) : null, left: left, cartons: cartons, upcM: upcM, units: units, cost: cost, fob: fob, noLine: !ln});
-      tot.cartons += cartons; tot.units += units; tot.cost += cost; tot.fob += fob;
-    });
-    return {arrival: arrival, ready: ready, cal: cal, cover: cover, rows: rows, tot: tot, firstP: firstP};
-  }
-  // Otros productos (bodega general) que se acaban antes de que pasen 6 meses desde la llegada.
-  function fcSmxOthers(today, S, arrival, months){
+  // Plan de importaciones guiado por Supermaxi. Pedido 1 = hoy; los siguientes se piden para que lleguen justo
+  // cuando se acaba lo que cubrio el anterior. En cada uno se agrega lo de la bodega general que no alcanza 6 meses.
+  function fcSmxOthers(today, S, arrival, months, extra){
     var o = fcOpts(today, S, []), B = fcBuild(today), cm = fcCostMap(), idByKey = {};
     (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(pr) idByKey[fcKey(p.category, pr, p.flavor)] = p.id; });
-    var ai = Math.max(0, FCE.dayIdx(today, arrival)), end = FCE.addMonths(arrival, months), out = [];
+    var ai = Math.max(0, FCE.dayIdx(today, arrival)), end = FCE.addMonths(arrival, months), out = {};
     B.products.forEach(function(p){
       if(p.est || p.limited || !(p.rate > 0)) return;
-      var ser = FCE.simulate(p, o, p.known, ai + 2), sa = ser[Math.min(ai, ser.length - 1)];
+      var kn = p.known.concat((extra && extra[p.key]) || []);
+      var ser = FCE.simulate(p, o, kn, ai + 2), sa = ser[Math.min(ai, ser.length - 1)];
       var dem = 0; for(var d = new Date(arrival); d < end; d = FCE.addDays(d, 1)) dem += FCE.dailyRate(p, d, o);
       var need = dem - sa; if(!(need > 0)) return;
-      var upc = (p.pres === '30 servings' && today >= o.newUpc30Date) ? o.newUpc30 : p.upc;
+      var upc = (p.pres === '30 servings' && arrival >= o.newUpc30Date) ? o.newUpc30 : p.upc;
       var boxes = Math.ceil(need / upc - 1e-9), c = cm[idByKey[p.key]], cpu = c ? (c.uio || 0) : 0;
-      out.push({p: p, stock: p.stock, atArr: sa, boxes: boxes, units: boxes * upc, cost: boxes * upc * cpu, noCost: !(cpu > 0)});
+      out[p.key] = {p: p, stock: p.stock, atArr: sa, boxes: boxes, upc: upc, units: boxes * upc, cost: boxes * upc * cpu, noCost: !(cpu > 0)};
     });
-    out.sort(function(a, b){ return fcInvCmp(a.p, b.p); });
     return out;
   }
-  function fcSmxBlockHtml(today, S){
+  function fcSmxPlan(today, S, o, lead, N, maxP, dem, LN){
+    var cats = state.supermaxiProducts || [], stock = {};
+    cats.forEach(function(q){ stock[q.id] = (parseFloat(q.stock) || 0) / (q.unitsPerBox || 1); });
+    var act = cats.filter(function(q){ return dem.per[q.id] > 0; });
+    var d = new Date(dem.last); while(d <= today){ d = FCE.addDays(d, FC_SMX_EVERY); }
+    var arrival = FCE.addDays(today, lead), orderDate = new Date(today), extra = {}, plan = [];
+    for(var k = 0; k < maxP; k++){
+      var ready = FCE.addDays(arrival, FC_SMX_READY), cal = [];
+      while(d < ready){
+        var ok = true; act.forEach(function(q){ if(stock[q.id] + 1e-9 < dem.per[q.id]) ok = false; });
+        if(ok) act.forEach(function(q){ stock[q.id] -= dem.per[q.id]; });
+        cal.push({date: new Date(d), ok: ok}); d = FCE.addDays(d, FC_SMX_EVERY);
+      }
+      var cover = [], dd = new Date(d); for(var i = 0; i < N; i++){ cover.push(new Date(dd)); dd = FCE.addDays(dd, FC_SMX_EVERY); }
+      var rows = [], tot = {cartons: 0, units: 0, cost: 0};
+      cats.forEach(function(q){
+        var per = dem.per[q.id] || 0, upb = q.unitsPerBox || 1, ln = LN[q.id];
+        var left = Math.max(0, stock[q.id]), needCj = Math.max(0, N * per - left), needU = needCj * upb;
+        var upcM = ln ? ln.upc : upb;
+        var cartons = needU > 1e-6 ? Math.ceil(needU / upcM - 1e-9) : 0, units = cartons * upcM;
+        var cpu = (ln && ln.cost > 0) ? ln.cost : (parseFloat(q.costPerUnit) || 0), cost = units * cpu;
+        var nowCj = (parseFloat(q.stock) || 0) / upb;
+        rows.push({q: q, per: per, nowCj: nowCj, left: left, cartons: cartons, upcM: upcM, units: units, cajasSmx: units / upb, cost: cost, key: ln ? ln.key : null, noLine: !ln});
+        tot.cartons += cartons; tot.units += units; tot.cost += cost;
+        stock[q.id] = left + units / upb - N * per;
+      });
+      var oth = fcSmxOthers(today, S, arrival, 6, extra), othTot = {boxes: 0, cost: 0};
+      Object.keys(oth).forEach(function(key){
+        var x = oth[key]; othTot.boxes += x.boxes; othTot.cost += x.cost;
+        (extra[key] = extra[key] || []).push({date: arrival, units: x.units});
+      });
+      plan.push({k: k, orderDate: orderDate, arrival: arrival, ready: ready, cal: cal, cover: cover, rows: rows, tot: tot, oth: oth, othTot: othTot});
+      d = dd; arrival = FCE.addDays(d, -FC_SMX_READY); orderDate = FCE.addDays(arrival, -lead); if(orderDate < today) orderDate = new Date(today);
+    }
+    return plan;
+  }
+  function fcSmxName(q){ return (q.category === 'HCF' ? 'HCF' : (q.category === 'ENDURANCE' ? 'Endurance' : q.category)) + ' ' + q.flavor + (fcNorm(q.presentation) === '30 servings' ? ' · funda 30' : ' · sachets'); }
+  function fcSmxCtx(today, S){
     var dem = fcSmxDemand();
-    if(!dem || !(state.supermaxiProducts || []).length) return '';
+    if(!dem || !(state.supermaxiProducts || []).length) return null;
     var o = fcOpts(today, S, []), LN = fcSmxLines(), N = S.smxN || 6, lead = S.smxLead || 52;
-    var R = fcSmxCalc(today, o, lead, N, dem, LN);
+    return {dem: dem, LN: LN, N: N, lead: lead, o: o, plan: fcSmxPlan(today, S, o, lead, N, 3, dem, LN)};
+  }
+  // Stock diario (en cajas de Supermaxi) de cada producto: pedidos cada 14 dias y llegadas de las importaciones del plan.
+  function fcSmxSeries(ctx, today, days){
+    var cats = state.supermaxiProducts || [], per = ctx.dem.per, stock = {}, out = {}, arr = {}, ped = {};
+    cats.forEach(function(q){ stock[q.id] = (parseFloat(q.stock) || 0) / (q.unitsPerBox || 1); out[q.id] = []; });
+    var act = cats.filter(function(q){ return per[q.id] > 0; });
+    ctx.plan.forEach(function(pl){ var i = Math.max(0, FCE.dayIdx(today, pl.arrival)); pl.rows.forEach(function(r){ if(r.cartons > 0){ (arr[i] = arr[i] || {})[r.q.id] = (arr[i][r.q.id] || 0) + r.cajasSmx; } }); });
+    var d = new Date(ctx.dem.last); while(d <= today) d = FCE.addDays(d, FC_SMX_EVERY);
+    while(FCE.dayIdx(today, d) <= days){ ped[FCE.dayIdx(today, d)] = 1; d = FCE.addDays(d, FC_SMX_EVERY); }
+    for(var i = 0; i <= days; i++){
+      if(arr[i]) Object.keys(arr[i]).forEach(function(id){ stock[id] += arr[i][id]; });
+      if(ped[i]){ var ok = true; act.forEach(function(q){ if(stock[q.id] + 1e-9 < per[q.id]) ok = false; }); if(ok) act.forEach(function(q){ stock[q.id] -= per[q.id]; }); }
+      cats.forEach(function(q){ out[q.id][i] = stock[q.id]; });
+    }
+    return out;
+  }
+  function fcSmxBlockHtml(today, S, B, ctx){
+    if(!ctx) return '';
+    var dem = ctx.dem, o = ctx.o, LN = ctx.LN, N = ctx.N, lead = ctx.lead, plan = ctx.plan, P1 = plan[0];
     var fm = function(v){ return fmtMoney(Math.round(v)).replace(/,00$/, ''); }, nf = function(v){ return (Math.round(v * 10) / 10).toLocaleString('es-EC', {maximumFractionDigits: 1}); };
-    var smxName = function(q){ return (q.category === 'HCF' ? 'HCF' : (q.category === 'ENDURANCE' ? 'Endurance' : q.category)) + ' ' + q.flavor + (fcNorm(q.presentation) === '30 servings' ? ' · funda 30' : ' · sachets'); };
+    var smxName = fcSmxName;
     function seg(label, key, vals){
       return '<div class="fc-ctl"><label>' + label + '</label><div class="fc-seg">' + vals.map(function(v){
         return '<button type="button" data-k="' + key + '" data-v="' + v[0] + '" class="' + (String(S[key]) === String(v[0]) ? 'on' : '') + '">' + v[1] + '</button>'; }).join('') + '</div></div>';
     }
-    var okN = 0; for(var i = 0; i < R.cal.length && R.cal[i].ok; i++) okN++;
-    var firstBad = R.cal.filter(function(c){ return !c.ok; })[0];
-    var lastOk = okN ? R.cal[okN - 1].date : null;
+    var okN = 0; for(var i = 0; i < P1.cal.length && P1.cal[i].ok; i++) okN++;
+    var firstBad = P1.cal.filter(function(c){ return !c.ok; })[0], lastOk = okN ? P1.cal[okN - 1].date : null;
+    var allBoxes = P1.tot.cartons + P1.othTot.boxes, allCost = P1.tot.cost + P1.othTot.cost;
     var c1 = '<div class="fc-card' + (firstBad ? ' warn' : '') + '"><small>Tu stock de Supermaxi alcanza</small><b>' + okN + (okN === 1 ? ' pedido' : ' pedidos') + '</b><span>' + (lastOk ? 'hasta el ' + fcFmtD(lastOk) : 'ya no alcanza ni para el próximo') + (firstBad ? ' · el ' + fcFmtD(firstBad.date) + ' no lo puedes cumplir' : '') + '</span></div>';
-    var c2 = '<div class="fc-card"><small>Si pides hoy, llega</small><b>~' + fcFmtD(R.arrival) + '</b><span>en ' + lead + ' días · primer pedido que ya cubres: ' + fcFmtD(R.cover[0]) + '</span></div>';
-    var c3 = '<div class="fc-card fc-sug"><small>Importación solo Supermaxi (' + N + ' pedidos)</small><b>' + R.tot.cartons + ' cajas Tailwind</b><span>~' + esc(fm(R.tot.cost)) + ' puesto en bodega · alcanza hasta el ' + fcFmtD(R.cover[R.cover.length - 1]) + '</span></div>';
-    var ctl = '<div class="fc-controls">' + seg('Pedidos de Supermaxi que cubre la importación', 'smxN', [[4, '4'], [6, '6'], [8, '8']]) + seg('La mercadería llega en', 'smxLead', [[35, '35 días'], [45, '45 días'], [52, '52 días']]) + '</div>';
-    var calTxt = R.cal.map(function(c){
-      return '<b>' + fcFmtD(c.date) + '</b> ' + (c.ok ? '✓' : '✗ sin stock (avísale a Supermaxi que ese pedido no lo haga)');
-    }).join(' · ');
-    var calNote = '<div class="fc-note' + (firstBad ? ' warn' : ' ok') + '">📅 Pedidos hasta que llegue la importación: ' + (calTxt || 'ninguno') + '. Con la importación: ' + R.cover.map(fcFmtD).join(', ') + '.</div>';
-    var rowsH = R.rows.filter(function(r){ return r.per > 0 || r.cartons > 0; }).map(function(r){
-      return '<tr><td class="nm">' + esc(smxName(r.q)) + '</td><td class="n">' + nf(r.nowCj) + '</td><td class="n">' + nf(r.per) + '</td><td class="n">' + (r.lastsNow == null ? '-' : r.lastsNow) + '</td><td class="n"><b>' + r.cartons + '</b> <span class="mut">(' + fmtInt(r.units) + ' u)</span></td><td class="n">' + (r.noLine ? '<span class="mut">sin costo</span>' : esc(fm(r.cost))) + '</td></tr>';
+    var c2 = '<div class="fc-card"><small>Si pides hoy, llega</small><b>~' + fcFmtD(P1.arrival) + '</b><span>en ' + lead + ' días · primer pedido que ya cubres: ' + fcFmtD(P1.cover[0]) + '</span></div>';
+    var c3 = '<div class="fc-card fc-sug"><small>Pedido 1 completo (hoy)</small><b>' + allBoxes + ' cajas Tailwind</b><span>~' + esc(fm(allCost)) + ' · Supermaxi ' + P1.tot.cartons + ' + bodega ' + P1.othTot.boxes + '</span></div>';
+    var ctl = '<div class="fc-controls">' + seg('Pedidos de Supermaxi que cubre cada importación', 'smxN', [[4, '4'], [6, '6'], [8, '8']]) + seg('La mercadería llega en', 'smxLead', [[35, '35 días'], [45, '45 días'], [52, '52 días']]) + '</div>';
+    var calNote = '<div class="fc-note' + (firstBad ? ' warn' : ' ok') + '">📅 Hasta que llegue la importación: ' + P1.cal.map(function(c){
+      return '<b>' + fcFmtD(c.date) + '</b> ' + (c.ok ? '✓' : '✗ sin stock (avísale a Supermaxi que ese pedido no lo haga)'); }).join(' · ') + '. Con el Pedido 1 ya cubres: ' + P1.cover.map(fcFmtD).join(', ') + '.</div>';
+    var rowsS = P1.rows.filter(function(r){ return r.per > 0; }).map(function(r){
+      var lasts = Math.floor(r.nowCj / r.per + 1e-9);
+      return '<tr><td class="nm">' + esc(smxName(r.q)) + '</td><td class="n">' + nf(r.nowCj) + '</td><td class="n">' + nf(r.per) + '</td><td class="n">' + lasts + '</td></tr>';
     }).join('');
-    var tbl = '<div class="rt-wrap"><table class="rt-table smx-table"><thead><tr><th>Producto de Supermaxi</th><th class="n">Stock (cajas Supermaxi)</th><th class="n">Por pedido</th><th class="n">Alcanza (pedidos)</th><th class="n">Pedir a Tailwind (cajas)</th><th class="n">Costo aprox.</th></tr></thead><tbody>' + rowsH
-      + '<tr><td class="nm"><b>Total</b></td><td></td><td></td><td></td><td class="n"><b>' + R.tot.cartons + '</b></td><td class="n"><b>' + esc(fm(R.tot.cost)) + '</b></td></tr></tbody></table></div>';
-    // comparacion 4 / 6 / 8 pedidos
+    var tblS = '<div class="rt-wrap"><table class="rt-table smx-table"><thead><tr><th>Stock Supermaxi</th><th class="n">Cajas hoy</th><th class="n">Por pedido</th><th class="n">Alcanza (pedidos)</th></tr></thead><tbody>' + rowsS + '</tbody></table></div>';
+    var byKey = {}; (B && B.products || []).forEach(function(p){ byKey[p.key] = p; });
+    var cards = plan.map(function(pl){
+      var lines = {}, order = [];
+      function ln(key, p){ if(!lines[key]){ lines[key] = {p: p, smx: null, bod: null}; order.push(key); } return lines[key]; }
+      pl.rows.forEach(function(r){ if(r.cartons > 0){ var p = byKey[r.key]; ln(r.key || ('q' + r.q.id), p || {key: r.key, l: r.q.category, n: smxName(r.q), flavor: r.q.flavor, pres: r.q.presentation}).smx = r; } });
+      Object.keys(pl.oth).forEach(function(key){ ln(key, pl.oth[key].p).bod = pl.oth[key]; });
+      var arr = order.map(function(k){ return lines[k]; }).sort(function(a, b2){ return fcInvCmp(a.p, b2.p); });
+      var html = arr.map(function(x){
+        var tot = (x.smx ? x.smx.cartons : 0) + (x.bod ? x.bod.boxes : 0), parts = [];
+        if(x.smx) parts.push('<span class="fc-tag smx">🏬 Supermaxi: ' + x.smx.cartons + ' (= ' + nf(x.smx.cajasSmx) + ' cajas de Supermaxi)</span>');
+        if(x.bod) parts.push('<span class="fc-tag bod">📦 Bodega: ' + x.bod.boxes + '</span>');
+        var nm = x.p.pres ? fcName(x.p) : esc(x.p.n);
+        return '<div class="fc-pl"><span>' + (x.p.pres ? fcPh(x.p) + esc(nm) + ' <small>' + esc(x.p.l) + '</small>' : esc(nm)) + '<br>' + parts.join(' ') + '</span><b>' + tot + ' caja' + (tot > 1 ? 's' : '') + '</b></div>';
+      }).join('');
+      var when = pl.k === 0 ? '<b>pedir hoy</b>' : 'pedir antes del <b>' + fcFmtD(pl.orderDate) + '</b>';
+      var tb = pl.tot.cartons + pl.othTot.boxes, tc = pl.tot.cost + pl.othTot.cost;
+      return '<div class="fc-order"><div class="fc-oh"><b>📌 Pedido ' + (pl.k + 1) + '</b><span>' + when + ' · llega ~' + fcFmtD(pl.arrival) + '</span><em>' + tb + ' cajas · ' + esc(fm(tc)) + '</em></div>'
+        + '<div class="fc-ob two">' + (html || '<div class="fc-pl"><span>Nada que pedir</span></div>') + '</div>'
+        + '<div class="fc-of">🏬 Supermaxi: ' + pl.tot.cartons + ' cajas (' + esc(fm(pl.tot.cost)) + '), cubre los pedidos del ' + fcFmtD(pl.cover[0]) + ' al ' + fcFmtD(pl.cover[pl.cover.length - 1]) + '. 📦 Bodega general: ' + pl.othTot.boxes + ' cajas (' + esc(fm(pl.othTot.cost)) + '), te dura 6 meses desde que llegue.</div></div>';
+    }).join('');
     var cmp = [4, 6, 8].map(function(n){
-      var Rn = fcSmxCalc(today, o, lead, n, dem, LN);
-      var yr = 365 / (n * FC_SMX_EVERY);
-      return '<tr' + (n === N ? ' class="smx-pg"' : '') + '><td class="nm">' + n + ' pedidos (' + (n * 2) + ' semanas)</td><td class="n">' + Rn.tot.cartons + '</td><td class="n">' + esc(fm(Rn.tot.cost)) + '</td><td class="n">' + fcFmtD(Rn.cover[n - 1]) + '</td><td class="n">' + (Math.round(yr * 10) / 10).toLocaleString('es-EC') + '</td></tr>';
+      var Pn = fcSmxPlan(today, S, o, lead, n, 1, dem, LN)[0];
+      return '<tr' + (n === N ? ' class="smx-pg"' : '') + '><td class="nm">' + n + ' pedidos (' + (n * 2) + ' semanas)</td><td class="n">' + (Pn.tot.cartons + Pn.othTot.boxes) + '</td><td class="n">' + esc(fm(Pn.tot.cost + Pn.othTot.cost)) + '</td><td class="n">' + fcFmtD(Pn.cover[n - 1]) + '</td><td class="n">' + (Math.round(365 / (n * FC_SMX_EVERY) * 10) / 10).toLocaleString('es-EC') + '</td></tr>';
     }).join('');
-    var cmpT = '<h3 class="fc-h3" style="margin-top:16px;">¿Cuántos pedidos conviene cubrir?</h3><div class="rt-wrap"><table class="rt-table smx-table"><thead><tr><th>Cubrir</th><th class="n">Cajas Tailwind</th><th class="n">Costo aprox.</th><th class="n">Te alcanza hasta</th><th class="n">Importaciones al año</th></tr></thead><tbody>' + cmp + '</tbody></table></div>';
-    // otros productos
-    var oth = fcSmxOthers(today, S, R.arrival, 6), othCost = 0, othBoxes = 0;
-    oth.forEach(function(x){ othCost += x.cost; othBoxes += x.boxes; });
-    var othRows = oth.map(function(x){
-      return '<tr><td class="nm">' + esc(x.p.l + ' ' + fcName(x.p)) + '</td><td class="n">' + fmtInt(Math.round(x.stock)) + ' u</td><td class="n">' + fmtInt(Math.round(x.atArr)) + ' u</td><td class="n"><b>' + x.boxes + '</b> <span class="mut">(' + fmtInt(x.units) + ' u)</span></td><td class="n">' + (x.noCost ? '<span class="mut">sin costo</span>' : esc(fm(x.cost))) + '</td></tr>';
-    }).join('');
-    var othT = '<h3 class="fc-h3" style="margin-top:16px;">Aprovechar la importación: tus otros productos (que te alcancen 6 meses desde que llegue)</h3>'
-      + (oth.length ? '<div class="rt-wrap"><table class="rt-table smx-table"><thead><tr><th>Producto</th><th class="n">Stock hoy</th><th class="n">Te quedará al llegar</th><th class="n">Pedir a Tailwind (cajas)</th><th class="n">Costo aprox.</th></tr></thead><tbody>' + othRows
-        + '<tr><td class="nm"><b>Total</b></td><td></td><td></td><td class="n"><b>' + othBoxes + '</b></td><td class="n"><b>' + esc(fm(othCost)) + '</b></td></tr></tbody></table></div>'
-        : '<div class="fc-note ok">✅ Con lo que tienes, todos tus otros productos te alcanzan 6 meses después de que llegue la importación.</div>');
-    var grand = '<div class="fc-note"><b>Importación completa:</b> ' + (R.tot.cartons + othBoxes) + ' cajas Tailwind · ~' + esc(fm(R.tot.cost + othCost)) + ' puesto en bodega (Supermaxi ' + esc(fm(R.tot.cost)) + ' + tus otros productos ' + esc(fm(othCost)) + ').</div>';
-    var alt8 = '';
-    R.rows.forEach(function(r){ if(r.cartons > 0 && !r.noLine && fcNorm(r.q.presentation) === '30 servings' && r.upcM !== o.newUpc30){ alt8 = ' Si Tailwind te manda las fundas de 30 en cajas de ' + o.newUpc30 + ' (como se espera desde enero 2027), serían ' + Math.ceil(r.units / o.newUpc30 - 1e-9) + ' cajas en vez de ' + r.cartons + ' para ' + esc(r.q.flavor) + '.'; } });
-    var foot = '<p class="fc-foot">Cada pedido de Supermaxi = el promedio de sus 2 últimos pedidos, cada 14 días. Un pedido se cumple solo si hay stock de todos los productos; si no, no lo cuentas y lo que sobra queda para el siguiente. Cajas Tailwind = cajas grandes (150 sobres Endurance, 100 HCF, 12 fundas; las fundas de 30 pasan a cajas de 8 desde enero 2027).' + alt8 + ' Costo aprox. = costo por unidad de tu última importación (con flete, aduana e impuestos). Es una guía: no cambia nada en tus datos.</p>';
-    return '<div class="fc-bar" style="margin-top:22px;"><h2>🏬 Supermaxi: stock y qué pedir</h2><span>según sus pedidos cada 14 días</span></div>'
-      + '<div class="fc-cards">' + c1 + c2 + c3 + '</div>' + ctl + calNote + tbl + cmpT + othT + grand + foot;
+    var cmpT = '<h3 class="fc-h3" style="margin-top:16px;">¿Cuántos pedidos conviene cubrir?</h3><div class="rt-wrap"><table class="rt-table smx-table"><thead><tr><th>Cubrir</th><th class="n">Cajas (todo)</th><th class="n">Costo aprox. (todo)</th><th class="n">Te alcanza hasta</th><th class="n">Importaciones al año</th></tr></thead><tbody>' + cmp + '</tbody></table></div>';
+    var foot = '<p class="fc-foot">Cada pedido de Supermaxi = el promedio de sus 2 últimos pedidos, cada 14 días. Un pedido se cumple solo si hay stock de todos los productos; si no, no lo cuentas y lo que sobra queda para el siguiente. Cajas de Supermaxi: 90 sobres Endurance, 60 HCF, 12 fundas. Cajas de Tailwind: 150 sobres Endurance, 100 HCF, 12 fundas. Cada pedido siguiente se pide para que llegue cuando se acaba lo que cubrió el anterior. Costo aprox. = costo por unidad de tu última importación con flete, aduana e impuestos. Es una guía: no cambia nada en tus datos.</p>';
+    return '<div class="fc-bar" style="margin-top:22px;"><h2>🏬 Qué pedir (con Supermaxi)</h2><span>cada pedido junta Supermaxi y tu bodega general</span></div>'
+      + '<div class="fc-cards">' + c1 + c2 + c3 + '</div>' + ctl + calNote + tblS + '<h3 class="fc-h3">Qué pedir</h3><div class="fc-orders one">' + cards + '</div>' + cmpT + foot;
   }
 
   function fcRenderView(){
