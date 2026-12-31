@@ -2441,7 +2441,7 @@ if ("serviceWorker" in navigator) {
     'ENDURANCE|30 servings': {gramosPorCaja:9720, precioPorCaja:112.46},
     'ENDURANCE|Sachets': {gramosPorCaja:8100, precioPorCaja:124.58},
     'HCF|Sachets': {gramosPorCaja:9200, precioPorCaja:128.70},
-    'HCF|16 Servings': {gramosPorCaja:11776, precioPorCaja:0},
+    'HCF|16 Servings': {gramosPorCaja:11776, precioPorCaja:142.74},
     'RECOVERY|20 Servings NF': {gramosPorCaja:7288, precioPorCaja:147.78},
     'RECOVERY|Sachets': {gramosPorCaja:8100, precioPorCaja:163.40}
   };
@@ -6051,7 +6051,17 @@ if ("serviceWorker" in navigator) {
   function fcSibCost(cm, key, catalogCpu){
     var cat = (key || '').split('|')[0], pres = (key || '').split('|')[1], sum = 0, n = 0;
     (state.products || []).forEach(function(p){ var pr = fcPres(p.presentation); if(!pr || fcNorm(p.category) !== cat || pr !== pres) return; var c = cm[p.id]; if(c && c.uio > 0){ sum += c.uio; n++; } });
-    return n ? sum / n : (catalogCpu || 0);
+    if(n) return sum / n;
+    // sin importaciones previas: precio por caja conocido (Tailwind) / unidades por caja, con el factor de la ultima importacion (flete, aranceles, costos locales)
+    var pt = String(key || '').split('|'), dk = (pt[0] + '|' + pt[1]).toLowerCase(), fob = 0, upc = 0;
+    Object.keys(IMPORT_GROUP_DEFAULTS).forEach(function(k){ if(k.toLowerCase() === dk) fob = IMPORT_GROUP_DEFAULTS[k].precioPorCaja || 0; });
+    (state.products || []).forEach(function(q){ if(!upc && fcPres(q.presentation) && fcKey(q.category, fcPres(q.presentation), q.flavor) === key) upc = parseFloat(q.unitsPerBox) || 0; });
+    if(fob > 0 && upc > 0){
+      var fac = 1.245, li = (state.imports || []).slice().sort(function(a, b2){ return String(a.createdAt || '') < String(b2.createdAt || '') ? 1 : -1; });
+      for(var i = 0; i < li.length; i++){ var f = importTotals(li[i]).factor; if(f > 0){ fac = f; break; } }
+      return fob / upc * fac;
+    }
+    return catalogCpu || 0;
   }
   function fcSmxName(q){ return (q.category === 'HCF' ? 'HCF' : (q.category === 'ENDURANCE' ? 'Endurance' : q.category)) + ' ' + q.flavor + (fcNorm(q.presentation) === '30 servings' ? ' · funda 30' : ' · sachets'); }
   function fcSmxCtx(today, S){
