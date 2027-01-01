@@ -6054,7 +6054,7 @@ if ("serviceWorker" in navigator) {
     var t = 0, sm = 0, bo = 0; (fcLastP1 || []).forEach(function(x){ sm += x.smx; bo += x.bod + x.man; });
     return {total: sm + bo, smx: sm, bod: bo, lines: (fcLastP1 || []).filter(function(x){ return x.smx + x.bod + x.man > 0; }).length};
   }
-  function fcCreateImportFromP1(){
+  function fcCreateImportFromP1(nameIn){
     if(!state.db){ showStatus('Sin conexión a datos en vivo.', true); return; }
     if(state.fcMkBusy) return;
     var plan1 = (fcLastP1 || []).filter(function(x){ return x.smx + x.bod + x.man > 0; });
@@ -6075,7 +6075,7 @@ if ("serviceWorker" in navigator) {
       }
     });
     if(missing.length){ showStatus('No pude pasar estos productos a la importación: ' + missing.join(', '), true); return; }
-    var name = fcNextSmxName(), hasSmx = plan1.some(function(x){ return x.smx > 0; });
+    var name = String(nameIn || '').trim() || fcNextSmxName(), hasSmx = plan1.some(function(x){ return x.smx > 0; });
     var doc = {
       name: name, cliente: hasSmx ? 'Supermaxi' : '', status: 'creada',
       createdAt: new Date().toISOString(), createdBy: state.userName || '',
@@ -6263,8 +6263,11 @@ if ("serviceWorker" in navigator) {
     document.querySelectorAll('.fc-mk-imp').forEach(function(b){
       b.addEventListener('click', function(){
         var box = b.parentElement, sm = fcP1Summary(), nm = fcNextSmxName();
-        box.innerHTML = '🚢 Se creará <b>' + esc(nm) + '</b> con ' + sm.total + ' cajas en ' + sm.lines + ' productos (Supermaxi ' + sm.smx + ' + bodega ' + sm.bod + '), y te llevo a verla. <button type="button" class="fc-mk-yes">Sí, crear</button> <button type="button" class="fc-mk-no">Cancelar</button>';
-        box.querySelector('.fc-mk-yes').addEventListener('click', function(){ this.disabled = true; fcCreateImportFromP1(); });
+        box.innerHTML = '🚢 Nombre de la importación: <input type="text" class="fc-mk-name" maxlength="60" value="' + esc(nm) + '" style="width:180px"> con ' + sm.total + ' cajas en ' + sm.lines + ' productos (Supermaxi ' + sm.smx + ' + bodega ' + sm.bod + '). <button type="button" class="fc-mk-yes">Crear y abrir</button> <button type="button" class="fc-mk-no">Cancelar</button>';
+        var nmIn = box.querySelector('.fc-mk-name'); nmIn.focus(); nmIn.select();
+        function go(){ var v = nmIn.value.trim(); if(!v){ showStatus('Ponle un nombre a la importación.', true); return; } box.querySelector('.fc-mk-yes').disabled = true; fcCreateImportFromP1(v); }
+        nmIn.addEventListener('keydown', function(e){ if(e.key === 'Enter') go(); });
+        box.querySelector('.fc-mk-yes').addEventListener('click', go);
         box.querySelector('.fc-mk-no').addEventListener('click', function(){ render(); });
       });
     });
