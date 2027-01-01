@@ -523,6 +523,10 @@ if ("serviceWorker" in navigator) {
   .pill.critical::before{content:"⚠ ";}
 
   .p-name{min-width:0; display:flex; align-items:center; gap:10px;}
+  /* Etiqueta "16" sobre la foto de los productos de 16 servings (se parecen a los sachets) */
+  .ph16{position:relative; display:inline-block; line-height:0; vertical-align:middle; flex:0 0 auto; max-width:100%;}
+  .ph16 > b{position:absolute; right:-5px; top:-5px; min-width:13px; height:13px; padding:0 2px; box-sizing:border-box; border-radius:7px; background:#ff8a00; color:#111; font:800 8.5px/13px system-ui,sans-serif; text-align:center; box-shadow:0 0 0 1.5px var(--surface,#fff); pointer-events:none; z-index:2;}
+  .ph16.big > b{right:-7px; top:-7px; min-width:22px; height:22px; border-radius:11px; font-size:12px; line-height:22px; padding:0 4px;}
   .p-photo{
     width:40px; height:40px; flex:0 0 auto; border-radius:8px; object-fit:cover;
     border:1px solid var(--border); background:#fff; box-shadow:var(--shadow);
@@ -8292,6 +8296,39 @@ if ("serviceWorker" in navigator) {
       updateImportField(imp.id, {localCosts: costs});
     });
   }
+
+  // Marca con una etiqueta "16" toda foto que sea de un producto de 16 servings, en cualquier pantalla
+  (function(){
+    var busy = false, queued = false, obs = null, cache = {key: '', set: {}};
+    function srcSet(){
+      var list = state.products || [], k = list.length + ':' + list.map(function(q){ return /^16\s*servings$/i.test(String(q.presentation || '').trim()) ? String((q.photoUrl || '').length) : ''; }).join(',');
+      if(cache.key === k) return cache.set;
+      var set = {}; list.forEach(function(q){ if(/^16\s*servings$/i.test(String(q.presentation || '').trim()) && q.photoUrl) set[q.photoUrl] = true; });
+      cache = {key: k, set: set}; return set;
+    }
+    function run(){
+      queued = false; var set = srcSet(); if(!Object.keys(set).length) return;
+      busy = true;
+      try{
+        var imgs = document.querySelectorAll('img[src^="data:image"], img[src^="http"]');
+        for(var i = 0; i < imgs.length; i++){
+          var im = imgs[i];
+          if(!im.parentNode || (im.parentNode.classList && im.parentNode.classList.contains('ph16'))) continue;
+          if(!set[im.getAttribute('src')]) continue;
+          var cs = getComputedStyle(im), r = im.getBoundingClientRect(), w = document.createElement('span');
+          w.className = 'ph16' + (r.width >= 60 ? ' big' : '');
+          if(cs.display === 'block') w.style.display = 'block';
+          w.style.margin = cs.margin; if(cs.alignSelf && cs.alignSelf !== 'auto') w.style.alignSelf = cs.alignSelf;
+          w.style.marginRight = (parseFloat(cs.marginRight) || 0) + (r.width >= 60 ? 6 : 3) + 'px';
+          im.style.margin = '0';
+          im.parentNode.insertBefore(w, im); w.appendChild(im);
+          var b = document.createElement('b'); b.textContent = '16'; w.appendChild(b);
+        }
+      } finally { busy = false; }
+    }
+    function sched(){ if(busy || queued) return; queued = true; (window.requestAnimationFrame || setTimeout)(run); }
+    if(window.MutationObserver && document.body){ obs = new MutationObserver(function(){ sched(); }); obs.observe(document.body, {childList: true, subtree: true}); }
+  })();
 
   function render(){
     if(state.activeTab !== 'IMPORTACIONES'){ state.unlockedImportId = null; state.confirmUnlockImportId = null; state.impView = 'main'; }
