@@ -5632,7 +5632,7 @@ if ("serviceWorker" in navigator) {
   function fcSavePrefs(){ try{ var S = fcState(); localStorage.setItem('fcPrefs', JSON.stringify({growth:S.growth, cushion:S.cushion, n:S.n, smxN:S.smxN, smxLead:S.smxLead})); }catch(e){} }
 
   function fcOpts(today, S, fixed){
-    return {today: today, growth: S.growth, growthFrom: new Date(today.getFullYear() + 1, 0, 1), lead: FC_LEAD_DAYS / FCE.MONTH, cushion: S.cushion, lastCover: 12,
+    return {today: today, growth: S.growth, growthFrom: today, lead: FC_LEAD_DAYS / FCE.MONTH, cushion: S.cushion, lastCover: 12,
       window: 12, horizonMonths: 24, newUpc30: 8, newUpc30Date: new Date(2027, 0, 1), fixed: fixed || []};
   }
   function fcFmtD(d){ return d.getDate() + ' ' + FC_MES[d.getMonth()] + ' ' + String(d.getFullYear()).slice(2); }
@@ -5776,7 +5776,7 @@ if ("serviceWorker" in navigator) {
         return '<button type="button" data-k="' + key + '" data-v="' + v[0] + '" class="' + (String(S[key]) === String(v[0]) ? 'on' : '') + '">' + v[1] + '</button>'; }).join('') + '</div></div>';
     }
     var ctl = '<div class="fc-controls">'
-      + seg('Ventas el próximo año', 'growth', [[0, 'igual'], [0.1, '+10%'], [0.2, '+20%'], [0.3, '+30%']]);
+      + seg('Ventas desde hoy', 'growth', [[0, 'igual'], [0.1, '+10%'], [0.2, '+20%'], [0.3, '+30%']]);
     if(opts.length && !smxCtx){
       ctl += '<div class="fc-ctl"><label>Primer pedido en</label><div class="fc-seg">' + opts.map(function(op, i){ return '<button type="button" data-k="opt" data-v="' + i + '" class="' + (i === optIdx ? 'on' : '') + '">' + esc(op.label) + '</button>'; }).join('') + '</div></div>'
         + seg('Pedidos al año', 'n', [[1, '1'], [2, '2'], [3, '3']]);
