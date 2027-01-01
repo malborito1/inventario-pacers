@@ -5962,7 +5962,7 @@ if ("serviceWorker" in navigator) {
       if(!best) return;
       var upc = parseFloat(best.l.unidadesPorCaja), cost = 0;
       try{ cost = smxLineCosts(best.imp)(best.l); }catch(e){}
-      out[q.id] = {key: fcKey(best.gp.category, fcPres(best.gp.presentation), best.gp.flavor), upc: upc, fobUnit: (parseFloat(best.l.precioPorCaja) || 0) / upc, cost: cost, imp: best.imp.name || ''};
+      out[q.id] = {pv: parseFloat(best.l.precioVenta) || 0, ppc: parseFloat(best.l.precioPorCaja) || 0, key: fcKey(best.gp.category, fcPres(best.gp.presentation), best.gp.flavor), upc: upc, fobUnit: (parseFloat(best.l.precioPorCaja) || 0) / upc, cost: cost, imp: best.imp.name || ''};
     });
     return out;
   }
@@ -6034,6 +6034,7 @@ if ("serviceWorker" in navigator) {
   function fcManualGet(){ return state.fcManualCloud || {}; }
   function fcBodegaGet(){ return state.fcBodegaCloud || {}; }
   function fcBodegaSet(b){ state.fcBodegaCloud = b; fcManualSet(fcManualGet()); }
+  var fcLastP1 = [];
   function fcPesosGet(){ return state.fcPesosCloud || {}; }
   function fcPesosSet(m){ state.fcPesosCloud = m; fcManualSet(fcManualGet()); }
   // gramos por caja: lo que Daniel escribio, o el valor conocido de la linea y presentacion (el mismo de Importaciones)
@@ -6044,6 +6045,54 @@ if ("serviceWorker" in navigator) {
     return g;
   }
   function fcPesoOfProduct(p){ var pr = fcPres(p.presentation); if(!pr) return 0; var v = parseFloat(fcPesosGet()[fcKey(p.category, pr, p.flavor)]); return v > 0 ? v : 0; }
+  // Crea una importacion nueva ya llena con el Pedido 1 (cajas, cuantas se quedan en bodega y precios del ultimo pedido)
+  function fcNextSmxName(){
+    var mx = 0; (state.imports || []).forEach(function(i){ var m = /^supermaxi\s*#\s*(\d+)/i.exec(String(i.name || '').trim()); if(m) mx = Math.max(mx, parseInt(m[1], 10)); });
+    return 'Supermaxi #' + (mx + 1);
+  }
+  function fcP1Summary(){
+    var t = 0, sm = 0, bo = 0; (fcLastP1 || []).forEach(function(x){ sm += x.smx; bo += x.bod + x.man; });
+    return {total: sm + bo, smx: sm, bod: bo, lines: (fcLastP1 || []).filter(function(x){ return x.smx + x.bod + x.man > 0; }).length};
+  }
+  function fcCreateImportFromP1(){
+    if(!state.db){ showStatus('Sin conexión a datos en vivo.', true); return; }
+    if(state.fcMkBusy) return;
+    var plan1 = (fcLastP1 || []).filter(function(x){ return x.smx + x.bod + x.man > 0; });
+    if(!plan1.length){ showStatus('El Pedido 1 no tiene cajas para pasar.', true); return; }
+    var tpl = buildImportProductTemplate().map(function(t){ return Object.assign({cajas: 0, precioVenta: 0}, t); });
+    var LN = fcSmxLines(), lnByKey = {}; Object.keys(LN).forEach(function(id){ lnByKey[LN[id].key] = LN[id]; });
+    var missing = [];
+    plan1.forEach(function(x){
+      var gp = (state.products || []).filter(function(p){ var pr = fcPres(p.presentation); return pr && fcKey(p.category, pr, p.flavor) === x.key; })[0];
+      var line = gp && tpl.filter(function(t){ return t.linea === gp.category && t.presentacion === gp.presentation && t.sabor === gp.flavor; })[0];
+      if(!line){ missing.push(x.key); return; }
+      line.cajas = x.smx + x.bod + x.man;
+      if(x.smx > 0){
+        var ln = lnByKey[x.key];
+        line.cajasBodega = x.bod + x.man;
+        line.precioVenta = ln && ln.pv > 0 ? ln.pv : (x.q ? (parseFloat(x.q.pvpSinIva) || 0) : 0);
+        if(ln && ln.ppc > 0) line.precioPorCaja = ln.ppc;
+      }
+    });
+    if(missing.length){ showStatus('No pude pasar estos productos a la importación: ' + missing.join(', '), true); return; }
+    var name = fcNextSmxName(), hasSmx = plan1.some(function(x){ return x.smx > 0; });
+    var doc = {
+      name: name, cliente: hasSmx ? 'Supermaxi' : '', status: 'creada',
+      createdAt: new Date().toISOString(), createdBy: state.userName || '',
+      freight: null, freightPending: true, pais: 'EEUU', cargaArancelaria: null,
+      volCalc: {largo: 122, ancho: 102, alto: 0, factor: 5385},
+      milestones: JSON.parse(JSON.stringify(IMPORT_MILESTONES_TEMPLATE)),
+      localCosts: JSON.parse(JSON.stringify(IMPORT_COSTS_TEMPLATE)),
+      products: tpl
+    };
+    state.fcMkBusy = true;
+    state.db.collection('imports').add(doc).then(function(ref){
+      state.fcMkBusy = false;
+      state.currentImportId = ref.id; state.activeTab = 'IMPORTACIONES'; state.impView = 'main';
+      showStatus('Importación "' + name + '" creada con el Pedido 1.');
+      render(); window.scrollTo(0, 0);
+    }).catch(function(){ state.fcMkBusy = false; showStatus('No se pudo crear la importación.', true); });
+  }
   function fcQuitarGet(){ return state.fcQuitarCloud || {}; }
   function fcQuitarSet(q){ state.fcQuitarCloud = q; fcManualSet(fcManualGet()); }
   function fcManualSet(m){
@@ -6129,6 +6178,7 @@ if ("serviceWorker" in navigator) {
         ln(key, pp).man = {boxes: n, cost: n * pp.upc * cpu, noCost: !(cpu > 0)}; manTot.boxes += n; manTot.cost += n * pp.upc * cpu;
       });
       var arr = order.map(function(k){ return lines[k]; }).sort(function(a, b2){ return fcInvCmp(a.p, b2.p); });
+      if(pl.k === 0) fcLastP1 = order.map(function(k0){ var x0 = lines[k0]; return {key: k0, smx: x0.smx ? x0.smx.cartons : 0, bod: x0.bod ? x0.bod.boxes : 0, man: x0.man ? x0.man.boxes : 0, q: x0.smx ? x0.smx.q : null}; });
       var kgTot = 0, noPeso = [];
       arr.forEach(function(x){
         var un = (x.smx ? x.smx.units : 0) + (x.bod ? x.bod.units : 0) + (x.man ? x.man.boxes * x.p.upc : 0), gpb = fcGramsPerBox(x.p.key);
@@ -6145,6 +6195,7 @@ if ("serviceWorker" in navigator) {
       var when = pl.k === 0 ? '<b>pedir hoy</b>' : 'pedir antes del <b>' + fcFmtD(pl.orderDate) + '</b>';
       var tb = pl.tot.cartons + pl.othTot.boxes + manTot.boxes, tc = pl.tot.cost + pl.othTot.cost + manTot.cost;
       var manUi = '';
+      if(pl.k === 0) manUi += '<div class="fc-man fc-mk"><button type="button" class="fc-mk-imp">🚢 Crear importación con este pedido</button></div>';
       if(pl.k === 0 && noPeso.length) manUi += '<div class="fc-man">⚖️ Falta el peso por caja de: ' + noPeso.map(function(z){ return '<b>' + esc(z.l + ' ' + fcName(z)) + '</b> <input type="number" class="fc-peso-n" min="1" placeholder="gramos"> g <button type="button" class="fc-peso-save" data-key="' + esc(z.key) + '">Guardar</button>'; }).join(' · ') + '</div>';
       if(pl.k === 0){
         var seenK = {}, allP = [];
@@ -6208,6 +6259,14 @@ if ("serviceWorker" in navigator) {
     });
     document.querySelectorAll('.fc-bod-del').forEach(function(b){
       b.addEventListener('click', function(){ var kk = b.getAttribute('data-key'), bb = Object.assign({}, fcBodegaGet()), qq = Object.assign({}, fcQuitarGet()); delete bb[kk]; qq[kk] = 1; state.fcBodegaCloud = bb; fcQuitarSet(qq); render(); });
+    });
+    document.querySelectorAll('.fc-mk-imp').forEach(function(b){
+      b.addEventListener('click', function(){
+        var box = b.parentElement, sm = fcP1Summary(), nm = fcNextSmxName();
+        box.innerHTML = '🚢 Se creará <b>' + esc(nm) + '</b> con ' + sm.total + ' cajas en ' + sm.lines + ' productos (Supermaxi ' + sm.smx + ' + bodega ' + sm.bod + '), y te llevo a verla. <button type="button" class="fc-mk-yes">Sí, crear</button> <button type="button" class="fc-mk-no">Cancelar</button>';
+        box.querySelector('.fc-mk-yes').addEventListener('click', function(){ this.disabled = true; fcCreateImportFromP1(); });
+        box.querySelector('.fc-mk-no').addEventListener('click', function(){ render(); });
+      });
     });
     document.querySelectorAll('.fc-peso-save').forEach(function(b){
       b.addEventListener('click', function(){
