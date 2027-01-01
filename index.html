@@ -5563,6 +5563,7 @@ if ("serviceWorker" in navigator) {
     (state.imports || []).forEach(function(imp){
       var st = imp.status || 'creada', isPlan = (st === 'creada');
       if(!isPlan && !FC_TRANSIT[st]) return;
+      if(!isPlan && imp.ingreso) return;   // ya se paso a tu inventario: esta en el stock, no cuenta otra vez como mercaderia por llegar
       var arr = fcArrival(imp, today), any = false, ordD = null;
       (imp.milestones || []).forEach(function(m){ if(fcNorm(m.label) === 'puse la orden') ordD = fcParseDate(m.date); });
       (imp.products || []).forEach(function(l){
